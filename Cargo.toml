@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+    "core",
+    "platform",
+    "desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+pinlo-core = { path = "core" }
+pinlo-platform = { path = "platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+# M4 recurrence math (RRULE). Pure Rust, RFC 5545 — see docs/decisions.md.md for why
+# this is a dependency rather than a hand-rolled subset.
+rrule = "0.14"
+chrono = "0.4"
+# M5 PIN hashing. Pure Rust (RustCrypto), memory-hard.
+argon2 = "0.5"
+# Pulled in only to turn on rand_core's own `getrandom` feature, which
+# argon2's re-exported `password_hash::rand_core::OsRng` needs but does not
+# enable on its own.
+rand_core = { version = "0.6", features = ["getrandom"] }
+# M5 PDF export — escalated and approved, see docs/decisions.md.md.
+genpdf = "0.2"
+# Folds the duplicate font copies genpdf embeds and compresses each
+# PDF. Already in the build under genpdf's printpdf; used directly here.
+lopdf = { version = "0.26", default-features = false }
+# Export by destination (ADR 0022): reads a note's Markdown for the Word
+# file (Word and Google Docs). MIT, approved with the plan. The .docx itself is
+# written by hand on the zip crate (docx-rs would bring a second zip and PNG-only
+# pictures).
+pulldown-cmark = { version = "0.13", default-features = false }
+# Styled PDF: which characters a font has (rusttype, already in the
+# build under genpdf), and the pictures a PDF carries (genpdf's images feature
+# takes image 0.23; PNG and JPEG only, re-encoded as JPEG to keep files small).
+rusttype = "0.8"
+image = { version = "0.23", default-features = false, features = ["png", "jpeg"] }
+# M5 folder sync: watches the sync folder for external changes.
+notify = "6"
+# Backups (ADR 0022): deflate only, pure Rust (zlib-rs). It needs Rust
+# 1.88, hence the workspace's rust-version.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

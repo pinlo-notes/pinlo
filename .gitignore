@@ -1,0 +1,6 @@
+/target/
+node_modules/
+/ui/dist/
+*.tsbuildinfo
+/desktop/src-tauri/gen/schemas/
+*.log

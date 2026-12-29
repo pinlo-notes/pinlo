@@ -1,0 +1,59 @@
+[package]
+name = "pinlo-desktop"
+description = "Sticky notes pinned to your apps and your desktop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The shell is a library with a thin binary on top so `tests/` can drive the
+# IPC surface through a real Tauri app. M1 shipped with every `invoke`
+# argument name checked only by the TypeScript compiler, which cannot see this
+# side of the boundary.
+[lib]
+name = "pinlo_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pinlo-desktop"
+path = "src/main.rs"
+
+[features]
+# Serve the frontend embedded in the binary instead of the dev server.
+#
+# `cargo tauri build` passes this; a plain `cargo build --release` does not,
+# and without it a release binary opens its main window on
+# http://localhost:1420 and shows the browser error page. Nothing caught it
+# until M2, because M0 and M1 only ever opened that window under
+# `cargo tauri dev`, where the dev server is exactly what is wanted.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+pinlo-core.workspace = true
+pinlo-platform.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+notify.workspace = true
+# Zips a Notion export (ADR 0022); the core's backups use the same crate.
+zip.workspace = true
+
+# A reminder's notification with Snooze and Dismiss: the crate the
+# notification plugin already builds its toast with, used directly for the
+# buttons and the click the plugin does not pass on.
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
+
+[dev-dependencies]
+serde_json.workspace = true
+tauri = { version = "2", features = ["test"] }

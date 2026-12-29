@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "note-windows-export",
+  "description": "The save dialog for Export... in the New note window and on the Focused board (the maintainer's choice: dialog:allow-save only). Both mount the note overlay, which offers Export... in View, the card menu and the Complex column; without it the dialog was refused and Export did nothing. The quick paper has no Export and is not listed.",
+  "windows": ["focus-*", "new-note"],
+  "permissions": ["dialog:allow-save"]
+}

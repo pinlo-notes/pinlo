@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "new-note-window",
+  "description": "The floating New note window: a new note's form in a window of its own that can be moved and resized, with nothing blurred behind it. allow-start-dragging is Tauri's drag region (the form's header and the band round it, ui/src/components/overlay/FloatingFrame.tsx); allow-internal-toggle-maximize is the same region's double-click, as on any window. Resizing needs nothing: Tauri's own borders take the frameless window's edges. Sizing it to the form is Pinlo's own fit_new_note command.",
+  "windows": ["new-note"],
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}

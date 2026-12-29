@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "transient-windows",
+  "description": "The short-lived webviews (ADR 0006 / 0012): focus mode's windows and the New note window (since F1.8 also a square's note over the desktop; the quick paper was retired). They call Pinlo's own commands, which need no capability; this lets them listen to Pinlo's events (the Focused board hears Ctrl Shift Alt N) and nothing else.",
+  "windows": ["focus-*", "new-note"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

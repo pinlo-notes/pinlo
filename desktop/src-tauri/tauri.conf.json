@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pinlo",
+  "mainBinaryName": "pinlo-desktop",
+  "version": "0.1.0",
+  "identifier": "com.pinlonotes.desktop",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../ui run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm --prefix ../ui run build",
+    "frontendDist": "../../ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://pinlonotes.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost",
+      "assetProtocol": { "enable": true, "scope": [] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Syed Ali Bilal",
+    "copyright": "Copyright (c) 2026 Syed Ali Bilal",
+    "license": "MIT",
+    "homepage": "https://pinlonotes.com",
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/installer.ico",
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
+    "category": "Productivity",
+    "shortDescription": "Sticky notes pinned to your apps and your desktop.",
+    "longDescription": "Pinlo keeps your notes where you work: pinned to the apps they belong to, or kept on your desktop as small squares. Your notes stay on your computer, and can sync through a folder you choose.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

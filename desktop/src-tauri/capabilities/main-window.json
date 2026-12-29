@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Window lifecycle commands for the frameless title strip. Scoped to the main window only. `core:default` already covers is_maximized and internal_toggle_maximize (the drag region's double-click); this adds only what TitleBar.tsx's explicit buttons call, plus allow-destroy: the page listens for its own close request to write a waiting Edit first (lib/flushOnClose.ts), and a listened-for close is finished by the page. dialog:allow-open / allow-save (the maintainer's choice: these two only): the folder, file and save pickers platform/tauri.ts opens for Folder sync, Export, Import and a note's Export; without them every one was refused.",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-destroy",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

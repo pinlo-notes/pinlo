@@ -1,0 +1,106 @@
+[package]
+name = "pinlo-core"
+description = "Pinlo domain engine: model, storage, search."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+rusqlite = { workspace = true, optional = true }
+rrule.workspace = true
+chrono.workspace = true
+argon2.workspace = true
+rand_core.workspace = true
+genpdf = { workspace = true, optional = true }
+lopdf = { workspace = true, optional = true }
+pulldown-cmark = { workspace = true, optional = true }
+rusttype = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
+
+# -- indexeddb (M6, web) -----------------------------------------------------
+# Optional so a native build (desktop, mobile FFI) never pulls wasm-bindgen.
+# `web-sys`'s extern blocks type-check on any target (that's what lets
+# `cargo test -p pinlo-core --features indexeddb` run the plain in-memory
+# logic natively in CI) but only *link* on wasm32 — the actual IndexedDB glue
+# in `indexeddb::persist` is additionally gated on `target_arch = "wasm32"`.
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+serde-wasm-bindgen = { version = "0.6", optional = true }
+# Accent folding for the web store's search, as FTS5's unicode61 tokenizer
+# folds on the desktop (the maintainer's choice 2026-10-11): NFD, combining
+# marks dropped. Pure Rust, MIT / Apache-2.0.
+unicode-normalization = { version = "0.1", optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+    "console",
+    "DomException",
+    "DomStringList",
+    "Event",
+    "IdbDatabase",
+    "IdbFactory",
+    "IdbObjectStore",
+    "IdbObjectStoreParameters",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "Window",
+] }
+
+[features]
+default = ["sqlite", "pdf", "backup", "docx"]
+# The SQLite-backed NoteStore. Off for the wasm target, which supplies its own
+# IndexedDB implementation of the same trait.
+sqlite = ["dep:rusqlite"]
+# PDF export (`export::note_to_pdf_bytes`). Its `genpdf` -> `printpdf` ->
+# `lopdf` dependency chain pulls in `time` 0.2, which pulls in `stdweb` — a
+# long-abandoned crate that does not compile on a modern wasm32-unknown-unknown
+# toolchain. Off by default for `indexeddb`: the web build has no native save
+# dialog to hand a PDF's bytes to anyway (`exportNote` stays unsupported
+# there), so this dependency chain is dead weight on that target, not a
+# missing feature — see ADR 0005.
+pdf = ["docx", "dep:genpdf", "genpdf/images", "dep:lopdf", "dep:rusttype", "dep:image"]
+# Backups (`backup`, ADR 0022): a `.pinlobackup` is a zip of the SQLite
+# database and the pictures. Desktop only, so the web build never carries it.
+backup = ["sqlite", "dep:zip"]
+# Export to Word and Google Docs (ADR 0022): a .docx made from the note's
+# Markdown. Desktop only.
+docx = ["dep:pulldown-cmark", "dep:zip"]
+# The IndexedDB-backed NoteStore (M6, web). `getrandom`'s `js` feature is
+# needed here rather than left to transitive resolution: on wasm32 it is what
+# lets `uuid::new_v4` and argon2's `OsRng` get entropy from the browser
+# instead of failing at runtime with "unsupported target" — see
+# docs/decisions.md for the write-up of that trap.
+indexeddb = [
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:js-sys",
+    "dep:serde-wasm-bindgen",
+    "dep:web-sys",
+    "dep:unicode-normalization",
+    "getrandom/js",
+    # `uuid` gates its own wasm32 randomness source separately from
+    # `getrandom`'s own feature — without this, `uuid::new_v4()` fails to
+    # *compile* (not just run) on wasm32 with a `compile_error!` pointing at
+    # this exact feature.
+    "uuid/js",
+    # Without this, `chrono::Local` has no timezone database or clock to read
+    # on bare wasm32 — reminder creation and snooze math (`crate::snooze`,
+    # `crate::recurrence`) would panic the same way `now_ms` did before this
+    # feature existed. `wasmbind` routes both through `js-sys::Date` instead.
+    "chrono/wasmbind",
+]
+
+[dependencies.getrandom]
+version = "0.2"
+optional = true
+
+[dev-dependencies]
+tempfile = "3"
