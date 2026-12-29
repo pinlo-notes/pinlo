@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.95.0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -27,7 +27,7 @@ jobs:
         run: |
           $version = (Get-Content desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ("v$version" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} but tauri.conf.json says $version" }
-      - run: cargo install tauri-cli --version "^2" --locked
+      - run: cargo install tauri-cli --version "2.11.4" --locked
       - run: cargo tauri build
         working-directory: desktop/src-tauri
       - name: Checksum
