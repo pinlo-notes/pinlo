@@ -82,14 +82,16 @@ export default function NewNoteWindow({ params }: { params: URLSearchParams }) {
       // over the desktop, attached over an app (below).
       if (draft) overlay.setAddDraft({ ...draft, on_desktop: params.get("desktop") === "1" });
       const target = params.get("attach");
+      const label = params.get("label") || target;
       overlay.setAfterAdd(
-        target
+        target && label
           ? async (created) =>
               (await useNotes.getState().updateNote({
                 id: created.id,
-                attach: { platform: CURRENT_PLATFORM, target, label: params.get("label") || target },
+                attach: { platform: CURRENT_PLATFORM, target, label },
               })) !== null
           : null,
+        label,
       );
       opened.current = true;
     })();

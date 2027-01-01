@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 import icon from "../../assets/pinlo-icon.svg";
 import { SITE } from "../../lib/site";
 import { setUpdateCheck, updateCheckOn } from "../../lib/update";
-import { isTauri, platform } from "../../platform";
+import { isTauri, platform, type GuideHost } from "../../platform";
 import { openLink } from "../Linkified";
-import { Card, Row, Section, Switch } from "./parts";
+import { Button, Card, Row, Section, Switch } from "./parts";
 
 /**
  * Where About points: the site's own addresses, as the marketing
@@ -26,11 +26,15 @@ const LINKS = [
 export default function AboutCard({ id }: { id: string }) {
   const [version, setVersion] = useState("…");
   const [checks, setChecks] = useState(updateCheckOn);
+  const [guide, setGuide] = useState<GuideHost | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void platform()
-      .then((host) => host.coreVersion())
+      .then((host) => {
+        if (!cancelled) setGuide(host.guide ?? null);
+        return host.coreVersion();
+      })
       .then((v) => {
         if (!cancelled) setVersion(v);
       })
@@ -59,6 +63,19 @@ export default function AboutCard({ id }: { id: string }) {
             </span>
           </div>
         </Row>
+        {guide && (
+          <Row padding="12px 20px" wrap={false}>
+            <div className="flex min-w-0 flex-grow flex-col" style={{ gap: 2 }}>
+              <span className="text-[var(--color-settings-label)]" style={{ fontSize: 15, fontWeight: 600 }}>
+                Take the guide
+              </span>
+              <span className="text-[var(--color-ink-muted)]" style={{ fontSize: 13 }}>
+                Try Pinlo’s main features, one small step at a time.
+              </span>
+            </div>
+            <Button onClick={() => void guide.open()}>Start</Button>
+          </Row>
+        )}
         {isTauri() && (
           <Row padding="12px 20px" wrap={false}>
             <div className="flex min-w-0 flex-grow flex-col" style={{ gap: 2 }}>

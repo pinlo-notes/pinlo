@@ -124,6 +124,7 @@ export default function ComplexForm({
 
   return (
     <div
+      data-note-paper
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
       style={{
         background: paperVar(paper),

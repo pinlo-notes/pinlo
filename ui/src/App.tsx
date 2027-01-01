@@ -117,10 +117,13 @@ export default function App() {
     // Your Notes was opened.
     void useForeground.getState().start();
     // A brand-new profile gets its sample note, shown once written.
+    // So does the guide, once: a new profile is a new user.
     void platform()
-      .then(ensureSampleNote)
-      .then((note) => {
-        if (note) void load();
+      .then(async (host) => {
+        const note = await ensureSampleNote(host);
+        if (!note) return;
+        void load();
+        await host.guide?.open();
       })
       .catch(() => {
         /* No sample note is no loss: the empty sheet still says what to do. */

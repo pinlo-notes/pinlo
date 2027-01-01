@@ -79,6 +79,20 @@ fn the_new_note_and_focus_windows_may_open_the_save_dialog_their_export_uses() {
 }
 
 #[test]
+fn the_guide_may_listen_and_be_dragged_and_nothing_else() {
+    let mut granted = permissions_for("guide");
+    granted.sort();
+    assert_eq!(
+        granted,
+        [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:window:allow-start-dragging",
+        ]
+    );
+}
+
+#[test]
 fn the_retired_quick_paper_is_granted_nothing() {
     // F1.8 retired the Drawer's quick paper: no window of
     // that label is built, and no capability names it any more.

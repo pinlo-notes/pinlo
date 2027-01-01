@@ -512,6 +512,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
       attachment
         ? async (created) => (await useNotes.getState().updateNote({ id: created.id, attach: attachment })) !== null
         : null,
+      attachment?.label,
     );
   }
 

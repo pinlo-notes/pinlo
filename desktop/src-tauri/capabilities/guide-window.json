@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "guide-window",
+  "description": "The guide's card: a small window that stays on top and never takes the focus. It hears Pinlo's events (the step's action was done) and is moved by its heading. Everything else it does goes through Pinlo's own commands, which need no capability.",
+  "windows": ["guide"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
+}

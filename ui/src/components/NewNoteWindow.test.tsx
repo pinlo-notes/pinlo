@@ -110,6 +110,11 @@ describe("NewNoteWindow (Ctrl Shift Alt N)", () => {
 
     await screen.findByRole("dialog", { name: "New note" });
     expect(useOverlay.getState().addDraft?.on_desktop).toBe(false);
+    // Which app it is for, in either form.
+    expect(screen.getByText("For Code")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /complex/i }));
+    await waitFor(() => expect(useOverlay.getState().addDraft?.kind).toBe("complex"));
+    expect(screen.getByText("For Code")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "Fix the build" } });
     fireEvent.click(screen.getByRole("button", { name: /save note/i }));
 
@@ -128,6 +133,7 @@ describe("NewNoteWindow (Ctrl Shift Alt N)", () => {
 
     await screen.findByRole("dialog", { name: "New note" });
     expect((screen.getByLabelText("Note title") as HTMLInputElement).value).toBe("");
+    expect(document.querySelector("[data-adding-for]")).toBeNull();
     expect(screen.getByRole("radio", { name: /simple/i })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /complex/i }));
     await waitFor(() => expect(useOverlay.getState().addDraft).toMatchObject({ kind: "complex", on_desktop: true }));

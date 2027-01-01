@@ -43,6 +43,7 @@ fn app() -> App<MockRuntime> {
     });
     app.manage(SurfaceState::default());
     app.manage(FocusState::default());
+    app.manage(pinlo_desktop::guide::GuideState::default());
     app.manage(Arc::new(reminders::Wake::default()));
     app.manage(Arc::new(sync::Wake::default()));
     // Backups into a folder of the test's own, never Documents.
@@ -314,6 +315,21 @@ fn payloads(
         ("leave_focus", json!({ "overlay": true })),
         ("focus_ready", json!({ "monitor": 0 })),
         ("close_new_note", json!({})),
+        // No guide window here: nothing is closed, sized or started.
+        ("close_guide", json!({})),
+        ("fit_guide", json!({ "height": 200.0 })),
+        (
+            "guide_keep_clear",
+            json!({ "spots": [{ "left": 0.0, "top": 0.0, "width": 10.0, "height": 10.0 }] }),
+        ),
+        ("guide_now", json!({})),
+        ("guide_open_notepad", json!({})),
+        ("guide_place", json!({ "place": "nowhere" })),
+        (
+            "guide_tell",
+            json!({ "kind": "did", "value": "moved", "note": Value::Null }),
+        ),
+        ("open_guide", json!({})),
     ])
 }
 

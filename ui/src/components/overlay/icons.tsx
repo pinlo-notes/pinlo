@@ -33,6 +33,19 @@ export const PinIcon = (p: IconProps) => (
     <path d="M12 16v6M8.5 3h7l-.8 6 2.8 2.8V14H6.5v-2.2L9.3 9z" />
   </Icon>
 );
+/** A speaker with its sound, and the same speaker muted. */
+export const SoundIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+    <path d="M15.5 9.2a4 4 0 010 5.6M18.2 6.5a7.8 7.8 0 010 11" />
+  </Icon>
+);
+export const MutedIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+    <path d="M16 9.5l5 5M21 9.5l-5 5" />
+  </Icon>
+);
 export const PinFilledIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M12 16v6" />

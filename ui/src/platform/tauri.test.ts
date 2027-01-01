@@ -29,7 +29,8 @@ describe("the Tauri platform's void commands", () => {
   });
 
   it("resolve to undefined, never Tauri's null", async () => {
-    const methods = tauriPlatform as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    // The guide's are a group of their own.
+    const methods = { ...tauriPlatform, ...tauriPlatform.guide } as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     for (const name of voidMethods()) {
       await expect(methods[name]?.(), name).resolves.toBeUndefined();
     }

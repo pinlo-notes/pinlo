@@ -127,6 +127,8 @@ interface OverlayState {
    * didn't take: the form then says so.
    */
   afterAdd: ((note: Note) => Promise<boolean>) | null;
+  /** The app the note being added will stay with, as the form names it; null for none. Set with `afterAdd`. */
+  addingFor: string | null;
   /**
    * The Edit form opens with its emoji field focused rather than the title
    * (Set emoji… from a desktop square's menu). Cleared by `close`.
@@ -152,7 +154,7 @@ interface OverlayState {
    */
   add: (defaultColor: string, prefill?: AddPrefill) => void;
   setAddDraft: (fields: NoteFields | null) => void;
-  setAfterAdd: (hook: ((note: Note) => Promise<boolean>) | null) => void;
+  setAfterAdd: (hook: ((note: Note) => Promise<boolean>) | null, addingFor?: string | null) => void;
   setNotice: (notice: string | null) => void;
   /** Moves the View overlay to the note `offset` places along `siblings`. */
   step: (offset: 1 | -1) => void;
@@ -165,6 +167,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
   siblings: [],
   addDraft: null,
   afterAdd: null,
+  addingFor: null,
   focusEmoji: false,
   notice: null,
 
@@ -190,7 +193,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
       note,
       focusEmoji: options?.emoji === true,
       notice: options?.notice ?? null,
-      ...(options?.made ? { afterAdd: null } : {}),
+      ...(options?.made ? { afterAdd: null, addingFor: null } : {}),
     });
   },
   add: (defaultColor, prefill) => {
@@ -200,7 +203,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     set({ mode: "add", note: null, siblings: [], addDraft: draft });
   },
   setAddDraft: (addDraft) => set({ addDraft }),
-  setAfterAdd: (afterAdd) => set({ afterAdd }),
+  setAfterAdd: (afterAdd, addingFor = null) => set({ afterAdd, addingFor }),
   setNotice: (notice) => set({ notice }),
 
   step: (offset) => {
@@ -214,7 +217,7 @@ export const useOverlay = create<OverlayState>((set, get) => ({
     }
   },
 
-  close: () => set({ mode: "none", note: null, siblings: [], afterAdd: null, focusEmoji: false, notice: null }),
+  close: () => set({ mode: "none", note: null, siblings: [], afterAdd: null, addingFor: null, focusEmoji: false, notice: null }),
 }));
 
 // A locked note locks again the moment it stops being the open one:

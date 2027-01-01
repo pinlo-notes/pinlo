@@ -180,7 +180,7 @@ pub const BOARD_GHOST_EVENT: &str = "pinlo://board-ghost";
 /// A card dropped on this window from another screen: save it here.
 pub const BOARD_CARD_ARRIVED_EVENT: &str = "pinlo://board-card-arrived";
 
-fn notes_changed<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn notes_changed<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit(NOTES_CHANGED_EVENT, ());
 }
 
@@ -434,6 +434,8 @@ fn spawn_event_worker<R: Runtime>(app: AppHandle<R>, rx: std::sync::mpsc::Receiv
                             // keep drawing where the drag already put it.
                             refresh(&app);
                             notes_changed(&app);
+                        } else {
+                            crate::guide::did(&app, "moved");
                         }
                     }
                     // A click on a square, an open card or a peek opens
@@ -1883,6 +1885,7 @@ fn enter_focus_inner<R: Runtime>(
             give_focus(&window);
         }
     }
+    crate::guide::did(app, "focus");
 
     Ok(())
 }
@@ -2418,6 +2421,7 @@ pub fn move_board_card<R: Runtime>(
     let state = app.state::<AppState>();
     let focus = app.state::<FocusState>();
     let moved_screen = save_card(&state, &focus, &frame, screen, spot)?;
+    crate::guide::did(&app, "board-moved");
     // A card that changed screens leaves one window and joins another: every
     // focus window reloads.
     if moved_screen && focus_all_screens(&app) {
@@ -3444,7 +3448,7 @@ fn platform_script() -> String {
 /// restore into a new data folder it starts empty while the
 /// settings came across; without this the first window would write its
 /// defaults back over them. Only known words are written into the script.
-fn window_script<R: Runtime>(app: &AppHandle<R>) -> String {
+pub(crate) fn window_script<R: Runtime>(app: &AppHandle<R>) -> String {
     let read = |key| {
         app.try_state::<AppState>()
             .and_then(|state| state.store.get_setting(key).ok().flatten())
@@ -3538,6 +3542,8 @@ pub fn open_note_on_desktop<R: Runtime>(app: &AppHandle<R>, id: &str, mode: Desk
     }
     if let Err(error) = build_new_note_window(app, &url) {
         eprintln!("could not open note {id} over the desktop: {error}");
+    } else {
+        crate::guide::did(app, "opened");
     }
 }
 
@@ -3549,7 +3555,7 @@ pub fn open_note_on_desktop<R: Runtime>(app: &AppHandle<R>, id: &str, mode: Desk
 /// subclass must be set from the thread that owns the window; callers run on
 /// the tray's, a hotkey's or IPC's, so it is queued there (ahead of a `show`
 /// that follows, which goes through the same loop).
-fn ignore_lone_alt_on<R: Runtime>(window: &WebviewWindow<R>, what: &'static str) {
+pub(crate) fn ignore_lone_alt_on<R: Runtime>(window: &WebviewWindow<R>, what: &'static str) {
     // Menu mode is Windows' own; elsewhere a lone Alt does nothing to a window.
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {

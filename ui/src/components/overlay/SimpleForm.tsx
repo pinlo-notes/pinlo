@@ -51,6 +51,7 @@ export default function SimpleForm({
   return (
     <div
       {...focusProps}
+      data-note-paper
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
       style={{
         background: paperVar(paper),

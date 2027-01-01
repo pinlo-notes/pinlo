@@ -39,7 +39,7 @@ import type {
 import { exportTypeface } from "../store/theme";
 import { picturePath } from "../lib/paths";
 import { wellFormed } from "../lib/wellFormed";
-import type { CrashReport, PinloPlatform } from "./index";
+import type { CrashReport, GuideMessage, PinloPlatform } from "./index";
 
 /**
  * Ends a command that returns `()`. Tauri resolves those to `null`, not the
@@ -139,6 +139,19 @@ export const tauriPlatform: PinloPlatform = {
   onDesktopFormClosed: (handler) => listen<void>("pinlo://desktop-form-closed", () => handler()),
   // Mirrors `surfaces::NOTES_CHANGED_EVENT`.
   onNotesChanged: (handler) => listen<void>("pinlo://notes-changed", () => handler()),
+  guide: {
+    open: () => invoke<void>("open_guide").then(done),
+    close: () => invoke<void>("close_guide").then(done),
+    tell: (kind, value, note = null) => invoke<void>("guide_tell", { kind, value, note }).then(done),
+    now: () => invoke<GuideMessage>("guide_now"),
+    place: (place) => invoke<void>("guide_place", { place }).then(done),
+    openNotepad: () => invoke<void>("guide_open_notepad").then(done),
+    fit: (height) => invoke<void>("fit_guide", { height }).then(done),
+    keepClear: (spots) => invoke<void>("guide_keep_clear", { spots }).then(done),
+    // Mirrors `guide::GUIDE_EVENT` in the Rust shell.
+    onMessage: (handler) => listen<GuideMessage>("pinlo://guide", (e) => handler(e.payload)),
+  },
+
   closeNewNote: () => invoke<void>("close_new_note").then(done),
   fitNewNote: (size) => invoke<void>("fit_new_note", size).then(done),
   // Mirrors `surfaces::FOCUS_NEW_NOTE_EVENT`.

@@ -533,6 +533,58 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Opens Notepad, for the guide's step about notes in apps.
+///
+/// As the Start menu does, by its app id: where Notepad is a Store app
+/// (Windows 11), starting `notepad.exe` by name can fail with "Microsoft.UI.
+/// Windowing.Core.dll was not found", and Windows still reports success. The
+/// plain program is for where there is no such app.
+pub fn open_notepad() -> Result<(), String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER,
+    };
+    use windows::Win32::UI::Shell::{
+        ApplicationActivationManager, IApplicationActivationManager, ShellExecuteW, AO_NONE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let activated = unsafe {
+        CoCreateInstance::<_, IApplicationActivationManager>(
+            &ApplicationActivationManager,
+            None,
+            CLSCTX_LOCAL_SERVER,
+        )
+        .and_then(|apps| {
+            // Lets Notepad come to the front; without it, it opens behind.
+            let _ = CoAllowSetForegroundWindow(&apps, None);
+            apps.ActivateApplication(
+                w!("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+                PCWSTR::null(),
+                AO_NONE,
+            )
+        })
+    };
+    if activated.is_ok() {
+        return Ok(());
+    }
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("notepad.exe"),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecute reports success as a value above 32.
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err("Windows could not open Notepad.".into())
+    }
+}
+
 /// Opens a folder in the system's file manager (Settings → Backup's Open
 /// folder). Only a folder that exists.
 pub fn open_folder(path: &std::path::Path) -> Result<(), String> {

@@ -12,6 +12,7 @@ pub mod budget;
 pub mod commands;
 pub mod crash;
 pub mod folder_access;
+pub mod guide;
 pub mod images;
 pub mod launch;
 pub mod purge;
@@ -115,6 +116,14 @@ pub fn register_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Build
         surfaces::focus_ready,
         surfaces::close_new_note,
         surfaces::fit_new_note,
+        guide::open_guide,
+        guide::close_guide,
+        guide::guide_tell,
+        guide::guide_now,
+        guide::guide_place,
+        guide::guide_open_notepad,
+        guide::fit_guide,
+        guide::guide_keep_clear,
         images::images_folder,
         images::import_image,
         images::import_image_bytes,
@@ -265,6 +274,7 @@ pub fn run() {
         .manage(surfaces::FocusState::default())
         .manage(surfaces::TakenShortcuts::default())
         .manage(surfaces::DrawerChoice::default())
+        .manage(guide::GuideState::default())
         .manage(sync::SyncStatus::default())
         // Pinlo owns global hotkeys, a tray icon and one database file. A
         // second copy would fight the first for all three, so the second

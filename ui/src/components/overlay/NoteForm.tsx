@@ -7,7 +7,7 @@ import { archiveWithUndo, trashWithUndo } from "../../store/undo";
 import { useOverlay, type NoteFields } from "../../store/overlay";
 import type { Note, NoteKind } from "../../types";
 import { Kbd, KindSwitch, PaperSwatches, px } from "./formParts";
-import { ArchiveIcon, CloseIcon, TrashIcon } from "./icons";
+import { AppIcon, ArchiveIcon, CloseIcon, TrashIcon } from "./icons";
 import ComplexForm from "./ComplexForm";
 import OverlayBackdrop from "./OverlayBackdrop";
 import FloatingFrame, { useFloatingFrame } from "./FloatingFrame";
@@ -48,6 +48,7 @@ import type { NoteImage } from "../../types";
 export default function NoteForm({ note }: { note: Note | null }) {
   const close = useOverlay((state) => state.close);
   const form = useNoteForm(note);
+  const addingFor = useOverlay((state) => state.addingFor);
   const upcoming = useReminders((state) => state.upcoming);
   const noteReminder = note ? (remindersForNote(upcoming, note.id).map(effectiveDueAt).sort((a, b) => a - b)[0] ?? null) : null;
   const titleRef = useRef<HTMLInputElement>(null);
@@ -224,7 +225,7 @@ export default function NoteForm({ note }: { note: Note | null }) {
           />
           <span className="flex min-w-0 flex-1 items-baseline" style={{ gap: px(14) }}>
             <span
-              className="truncate text-[var(--color-home-greeting)]"
+              className={`text-[var(--color-home-greeting)] ${adding ? "shrink-0" : "truncate"}`}
               style={{
                 fontFamily: "var(--font-display)",
                 fontSize: `max(15px, ${px(19)})`,
@@ -232,6 +233,23 @@ export default function NoteForm({ note }: { note: Note | null }) {
             >
               {adding ? "New note" : "Editing"}
             </span>
+            {/* The app in front when the note was begun: it will stay with it. */}
+            {adding && addingFor && (
+              <span
+                data-adding-for
+                title={`This note will stay with ${addingFor}`}
+                className="flex min-w-0 items-center self-center rounded-full bg-[var(--color-overlay-button)] text-[var(--color-home-greeting)]"
+                style={{
+                  gap: px(7),
+                  padding: `${px(4)} ${px(12)} ${px(4)} ${px(10)}`,
+                  fontFamily: "var(--font-body)",
+                  fontSize: `max(12px, ${px(14.5)})`,
+                }}
+              >
+                <AppIcon size={px(15)} className="shrink-0" />
+                <span className="truncate">For {addingFor}</span>
+              </span>
+            )}
             {!adding && (
               <span
                 aria-live="polite"

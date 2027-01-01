@@ -46,7 +46,37 @@ export interface CrashReport {
   path: string;
   text: string;
 }
+
+/** What the guide's windows tell each other; mirrors `guide::GuideMessage` in Rust. */
+export interface GuideMessage {
+  /** `step`: the guide is on this step (empty: over). `did`: the user did this. `ask`: the guide wants this from the page. `page`: what the page shows (`PageNews`, as JSON). */
+  kind: string;
+  value: string;
+  /** With `step`: the practice note it is about. */
+  note: NoteId | null;
+}
+
+/** The hands-on guide: a card in a window of its own (components/guide). */
+export interface GuideHost {
+  open(): Promise<void>;
+  close(): Promise<void>;
+  tell(kind: "step" | "did" | "ask" | "page", value: string, note?: NoteId | null): Promise<void>;
+  /** The step it is on; an empty `value` when it isn't running. */
+  now(): Promise<GuideMessage>;
+  /** Brings up Pinlo's window, or puts it away for the desktop. */
+  place(place: "app" | "desktop" | "drawer"): Promise<void>;
+  openNotepad(): Promise<void>;
+  /** Sizes the card's window to its page, in CSS pixels. */
+  fit(height: number): Promise<void>;
+  /** Moves the card off these parts of the calling window, in CSS pixels, when it covers any. */
+  keepClear(spots: { left: number; top: number; width: number; height: number }[]): Promise<void>;
+  onMessage(handler: (message: GuideMessage) => void): Promise<() => void>;
+}
+
 export interface PinloPlatform {
+  /** Desktop only: left out where there is no desktop to guide anyone round (the website's demo). */
+  readonly guide?: GuideHost;
+
   readonly name: "tauri" | "web";
 
   coreVersion(): Promise<string>;
