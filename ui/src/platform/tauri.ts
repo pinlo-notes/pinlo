@@ -2,6 +2,7 @@
 
 import { convertFileSrc, invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import type {
@@ -131,8 +132,12 @@ export const tauriPlatform: PinloPlatform = {
   boardDragHover: (monitor, ghost) => invoke<void>("board_drag_hover", { monitor, ghost }).then(done),
   boardDragDrop: (monitor, ghost) => invoke<boolean>("board_drag_drop", { monitor, ghost }),
   onBoardChanged: (handler) => listen<void>("pinlo://board-changed", () => handler()),
-  onBoardGhost: (handler) => listen<BoardGhost | null>("pinlo://board-ghost", (e) => handler(e.payload)),
-  onBoardCardArrived: (handler) => listen<BoardGhost>("pinlo://board-card-arrived", (e) => handler(e.payload)),
+  // Sent to one screen's window. `listen` alone hears what is sent to any:
+  // every screen took a dropped card for its own.
+  onBoardGhost: (handler) =>
+    listen<BoardGhost | null>("pinlo://board-ghost", (e) => handler(e.payload), { target: getCurrentWebviewWindow().label }),
+  onBoardCardArrived: (handler) =>
+    listen<BoardGhost>("pinlo://board-card-arrived", (e) => handler(e.payload), { target: getCurrentWebviewWindow().label }),
   onOpenNote: (handler) => listen<string>("pinlo://open-note", (e) => handler(e.payload)),
   onOpenNoteEmoji: (handler) => listen<string>("pinlo://open-note-emoji", (e) => handler(e.payload)),
   // Mirrors `surfaces::DESKTOP_FORM_CLOSED_EVENT`.

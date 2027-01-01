@@ -1568,10 +1568,10 @@ html.pinlo-paper-route body {
 }
 /* A card being dragged in from another screen: where it will land. */
 .focus-board-ghost {
-  z-index: 25;
-  border: 2px dashed var(--color-focus-hint);
-  border-radius: 12px;
-  background: rgb(255 255 255 / 0.1);
+  z-index: 31;
+}
+.focus-board-ghost,
+.focus-board-ghost * {
   pointer-events: none;
 }
 .focus-toast {

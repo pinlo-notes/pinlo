@@ -167,14 +167,46 @@ export function betweenViews(from: BoardView, to: BoardView, t: number): BoardVi
 const EDGE_ZONE = 56;
 const EDGE_SPEED = 900;
 
-/** The pan, px a second, for a card held with the pointer here: quicker nearer the edge, none away from it. */
-export function edgePan(px: number, py: number, screen: { width: number; height: number }): { x: number; y: number } {
-  const axis = (at: number, size: number) => {
-    const before = Math.min(1, Math.max(0, (EDGE_ZONE - at) / EDGE_ZONE));
-    const after = Math.min(1, Math.max(0, (at - (size - 1 - EDGE_ZONE)) / EDGE_ZONE));
+/** Which sides of the screen lead on to another one. */
+export interface OpenSides {
+  left: boolean;
+  top: boolean;
+  right: boolean;
+  bottom: boolean;
+}
+
+export const CLOSED: OpenSides = { left: false, top: false, right: false, bottom: false };
+
+/** The sides with another screen just across, level with the pointer. `others` are in this window's px. */
+export function openSides(px: number, py: number, screen: { width: number; height: number }, others: BoardRect[]): OpenSides {
+  const level = (at: number, low: number, high: number) => at >= low && at < high;
+  // Screens of different scales can miss each other by a px.
+  const slack = 2;
+  return {
+    left: others.some((o) => level(py, o.top, o.bottom) && Math.abs(o.right) <= slack),
+    right: others.some((o) => level(py, o.top, o.bottom) && Math.abs(o.left - screen.width) <= slack),
+    top: others.some((o) => level(px, o.left, o.right) && Math.abs(o.bottom) <= slack),
+    bottom: others.some((o) => level(px, o.left, o.right) && Math.abs(o.top - screen.height) <= slack),
+  };
+}
+
+/**
+ * The pan, px a second, for a card held with the pointer here: quicker nearer
+ * the edge, none away from it, and none where the card can go on to the next
+ * screen.
+ */
+export function edgePan(
+  px: number,
+  py: number,
+  screen: { width: number; height: number },
+  open: OpenSides = CLOSED,
+): { x: number; y: number } {
+  const axis = (at: number, size: number, openBefore: boolean, openAfter: boolean) => {
+    const before = openBefore ? 0 : Math.min(1, Math.max(0, (EDGE_ZONE - at) / EDGE_ZONE));
+    const after = openAfter ? 0 : Math.min(1, Math.max(0, (at - (size - 1 - EDGE_ZONE)) / EDGE_ZONE));
     return (before * before - after * after) * EDGE_SPEED;
   };
-  return { x: axis(px, screen.width), y: axis(py, screen.height) };
+  return { x: axis(px, screen.width, open.left, open.right), y: axis(py, screen.height, open.top, open.bottom) };
 }
 
 /** What the screen shows of the board, in board px: where a drag may take a card. */

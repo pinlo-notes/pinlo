@@ -12,6 +12,7 @@ import {
   zoomAt,
   type BoardRect,
   type BoardView,
+  type OpenSides,
 } from "../../lib/board";
 import { prefersReducedMotion } from "../../lib/motion";
 import { isNotch, MOUSE_NOTCH } from "../../lib/wheel";
@@ -141,10 +142,10 @@ export function useBoardView(canvasRef: RefObject<Canvas>) {
 
   // A card held near the edge: the board moves under it until it is taken
   // back in, let go, or there is no more board.
-  const holdRef = useRef<{ x: number; y: number; since: number; last: number; frame: number } | null>(null);
+  const holdRef = useRef<{ x: number; y: number; open: OpenSides; since: number; last: number; frame: number } | null>(null);
   const holdCard = useCallback(
-    (point: { x: number; y: number } | null) => {
-      const speed = point && edgePan(point.x, point.y, canvasRef.current.screen);
+    (point: { x: number; y: number; open: OpenSides } | null) => {
+      const speed = point && edgePan(point.x, point.y, canvasRef.current.screen, point.open);
       if (!point || !speed || (speed.x === 0 && speed.y === 0)) {
         if (holdRef.current) cancelAnimationFrame(holdRef.current.frame);
         holdRef.current = null;
@@ -161,7 +162,7 @@ export function useBoardView(canvasRef: RefObject<Canvas>) {
         const seconds = Math.min(0.05, (now - hold.last) / 1000);
         hold.last = now;
         if (now - hold.since >= EDGE_WAIT_MS) {
-          const by = edgePan(hold.x, hold.y, canvasRef.current.screen);
+          const by = edgePan(hold.x, hold.y, canvasRef.current.screen, hold.open);
           setView((at) => settle({ ...at, x: at.x + by.x * seconds, y: at.y + by.y * seconds }));
         }
         hold.frame = requestAnimationFrame(step);

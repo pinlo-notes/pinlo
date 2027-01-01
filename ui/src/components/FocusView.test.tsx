@@ -864,6 +864,58 @@ describe("FocusView", () => {
     // Held 20, 30 into the card; let go at 500, 400 on this screen.
     act(() => arrive!({ noteId: "far", x: 500, y: 400, grabX: 20, grabY: 30, width: 232, height: 148 }));
     await waitFor(() => expect(moveBoardCard).toHaveBeenCalledWith(1, "far", 480, 370, null, null));
+
+    // Let go with half of it past the edge: whole on this screen.
+    act(() => arrive!({ noteId: "far", x: 5, y: 400, grabX: 200, grabY: 30, width: 232, height: 148 }));
+    await waitFor(() => expect(moveBoardCard).toHaveBeenCalledWith(1, "far", 0, 370, null, null));
+  });
+
+  it("draws the card another screen is dragging, where the pointer has it", async () => {
+    let hover: ((ghost: import("../types").BoardGhost | null) => void) | null = null;
+    __setPlatform(
+      focusPlatform({
+        focusNotes: async () => boardResponse({ bar: false, all_screens: true, notes: [] }),
+        onBoardGhost: async (handler) => {
+          hover = handler;
+          return () => {};
+        },
+      }),
+    );
+    render(<FocusView monitor={1} />);
+    await waitFor(() => expect(hover).not.toBeNull());
+
+    // Still over the other screen: the pointer is 30 px short of this one.
+    const face = { note: focusNote({ id: "far", title: "On its way" }), tags: [] };
+    act(() => hover!({ noteId: "far", x: -30, y: 400, grabX: 20, grabY: 30, width: 232, height: 148, face }));
+    const drawn = document.querySelector<HTMLElement>("[data-board-ghost]");
+    expect(drawn?.textContent).toContain("On its way");
+    expect([drawn?.style.left, drawn?.style.top]).toEqual(["-50px", "370px"]);
+
+    act(() => hover!(null));
+    expect(document.querySelector("[data-board-ghost]")).toBeNull();
+  });
+
+  it("a card passes a side that leads to another screen, and is whole again when let go here", async () => {
+    const boardDragHover = vi.fn<(monitor: number, ghost: unknown) => Promise<undefined>>(async () => undefined);
+    const moveBoardCard = vi.fn(async () => undefined);
+    const others = [{ left: -1920, top: 0, right: 0, bottom: 1080 }];
+    __setPlatform(focusPlatform({ focusNotes: async () => boardResponse({ all_screens: true, others }), boardDragHover, moveBoardCard }));
+    render(<FocusView monitor={1} />);
+    await screen.findByText("Errand");
+    const box = await boardCard("Errand");
+
+    // Held 100 in from its left at (100, 100): with the pointer at 20, 80 of it is on the next screen.
+    fireEvent.pointerDown(box, { button: 0, pointerId: 1, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(box, { pointerId: 1, clientX: 20, clientY: 300 });
+    expect(box.style.left).toBe("-80px");
+    await waitFor(() => expect(boardDragHover).toHaveBeenLastCalledWith(1, expect.objectContaining({ x: 20, y: 300, grabX: 100, grabY: 100 })));
+    // The board stays: this side is a way through, not an edge to scroll at.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(document.querySelector<HTMLElement>("[data-board-canvas]")?.style.transform).toBe("translate(0px, 0px) scale(1)");
+
+    fireEvent.pointerUp(box, { pointerId: 1, clientX: 20, clientY: 300 });
+    await waitFor(() => expect(moveBoardCard).toHaveBeenCalledWith(1, "note-1", 0, 200, null, null));
+    await waitFor(() => expect(boardDragHover).toHaveBeenLastCalledWith(1, null));
   });
 
   it("a card dragged off the window goes to the screen under the pointer", async () => {

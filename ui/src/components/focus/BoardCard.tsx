@@ -10,7 +10,7 @@ import {
 
 import { paperInk, paperInkAt, paperStrip, paperVar } from "../../lib/colors";
 import { shownTitle } from "../../lib/links";
-import type { BoardRect } from "../../lib/board";
+import { CLOSED, type BoardRect, type OpenSides } from "../../lib/board";
 import { reminderTime } from "../../lib/when";
 import { effectiveDueAt } from "../../store/reminders";
 import type { FocusNote, Reminder, SnoozePreset, Tag } from "../../types";
@@ -87,20 +87,38 @@ interface BoardCardProps {
   reminder: Reminder | null;
   now: number;
   /** Held mid drag with the pointer here, window px; `null` once let go. Near an edge the board moves along. */
-  onHold?: ((point: { x: number; y: number } | null) => void) | undefined;
+  onHold?: ((point: { x: number; y: number; open: OpenSides } | null) => void) | undefined;
+  /** The sides that lead on to another screen, for a pointer here: the card passes them as it is dragged. */
+  sidesAt?: ((clientX: number, clientY: number) => OpenSides) | undefined;
+  /** Drawn for a card another screen is dragging: lifted, and nothing on it answers. */
+  carried?: boolean;
   onOpen: () => void;
   onMove: (left: number, top: number) => void;
   onResize: (width: number, height: number) => void;
   onSnooze: (preset: SnoozePreset) => void;
   onComplete: () => void;
   /**
-   * Focus mode on every screen: the pointer left the window mid
-   * drag (or came back, `null`), holding the card `grab` board px in.
+   * Focus mode on every screen: part of the card is past the window's edge
+   * mid drag, held by the pointer `at` (`null`: none of it is any more).
    */
-  onDragOutside?: ((grab: { x: number; y: number }, outside: boolean) => void) | undefined;
+  onDragOutside?: ((at: Grip | null) => void) | undefined;
   /** Let go outside the window: resolves true if another screen took the card. */
-  onDropOutside?: ((grab: { x: number; y: number }) => Promise<boolean>) | undefined;
+  onDropOutside?: ((at: Grip) => Promise<boolean>) | undefined;
 }
+
+/** A held card: the pointer in the window's px, and where on the card it is, board px from its corner. */
+export interface Grip {
+  x: number;
+  y: number;
+  grabX: number;
+  grabY: number;
+}
+
+/** The pointer is over another screen: the card follows it anywhere. */
+const OPEN: OpenSides = { left: true, top: true, right: true, bottom: true };
+
+/** If the other screen has not taken a card by now, it stays here. */
+const TAKEN_MS = 2000;
 
 /** Whether a pointer at this client point is outside the window. */
 function outsideWindow(clientX: number, clientY: number): boolean {
@@ -124,6 +142,8 @@ export default function BoardCard({
   upright = false,
   reminder,
   now,
+  carried = false,
+  sidesAt,
   onHold,
   onOpen,
   onMove,
@@ -138,7 +158,7 @@ export default function BoardCard({
   const [gone, setGone] = useState(false);
   const [pos, setPos] = useState({ left: note.card.x, top: note.card.y });
   const [size, setSize] = useState({ width: note.card.width, height: note.card.height });
-  const [held, setHeld] = useState(false);
+  const [held, setHeld] = useState(carried);
   const [hot, setHot] = useState(false);
   const dragRef = useRef<{
     pointerId: number;
@@ -151,9 +171,9 @@ export default function BoardCard({
     lastX: number;
     lastY: number;
     moved: boolean;
-    /** Where the card was held, board px from its corner. */
-    grab: { x: number; y: number };
     outside: boolean;
+    /** Part of the card is on its way to another screen. */
+    across: boolean;
   } | null>(null);
   const resizeRef = useRef<{
     pointerId: number;
@@ -187,10 +207,30 @@ export default function BoardCard({
   /** The card under the pointer that holds it, kept on the screen. */
   function follow(drag: NonNullable<typeof dragRef.current>) {
     const at = boardPoint(drag.lastX, drag.lastY);
-    setPos({
-      left: clamp(drag.originLeft + at.x - drag.from.x, bounds.left, bounds.right - size.width),
-      top: clamp(drag.originTop + at.y - drag.from.y, bounds.top, bounds.bottom - size.height),
-    });
+    const left = drag.originLeft + at.x - drag.from.x;
+    const top = drag.originTop + at.y - drag.from.y;
+    // Past a side with another screen the card goes on, its rest drawn there.
+    const open = onDragOutside ? (drag.outside ? OPEN : (sidesAt?.(drag.lastX, drag.lastY) ?? CLOSED)) : CLOSED;
+    const next = {
+      left: clamp(left, open.left ? -Infinity : bounds.left, open.right ? Infinity : bounds.right - size.width),
+      top: clamp(top, open.top ? -Infinity : bounds.top, open.bottom ? Infinity : bounds.bottom - size.height),
+    };
+    setPos(next);
+    if (!onDragOutside) return;
+    const across =
+      drag.outside ||
+      next.left < bounds.left ||
+      next.top < bounds.top ||
+      next.left + size.width > bounds.right ||
+      next.top + size.height > bounds.bottom;
+    if (across) onDragOutside(gripOf(drag));
+    else if (drag.across) onDragOutside(null);
+    drag.across = across;
+    setLeaving(across);
+  }
+
+  function gripOf(drag: NonNullable<typeof dragRef.current>): Grip {
+    return { x: drag.lastX, y: drag.lastY, grabX: drag.from.x - drag.originLeft, grabY: drag.from.y - drag.originTop };
   }
 
   // The board moved under a held card (the edge, a two-finger scroll, a
@@ -207,7 +247,6 @@ export default function BoardCard({
     // Only the primary button drags a card; the middle one pans the board.
     if (event.button !== 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    const rect = event.currentTarget.getBoundingClientRect();
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -218,8 +257,8 @@ export default function BoardCard({
       lastX: event.clientX,
       lastY: event.clientY,
       moved: false,
-      grab: { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom },
       outside: false,
+      across: false,
     };
   }
 
@@ -231,21 +270,12 @@ export default function BoardCard({
     if (!drag.moved && Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
     drag.moved = true;
     setHeld(true);
-    if (onDragOutside) {
-      const outside = outsideWindow(event.clientX, event.clientY);
-      // Outside: the screen under the pointer draws the card; back in, once
-      // more, so the shell clears that outline.
-      if (outside || drag.outside) onDragOutside(drag.grab, outside);
-      if (outside !== drag.outside) {
-        drag.outside = outside;
-        setLeaving(outside);
-      }
-    }
+    drag.outside = onDragOutside !== undefined && outsideWindow(event.clientX, event.clientY);
     drag.lastX = event.clientX;
     drag.lastY = event.clientY;
     follow(drag);
     // Off this window it is on its way to another screen: this board stays.
-    onHold?.(drag.outside ? null : { x: event.clientX, y: event.clientY });
+    onHold?.(drag.outside ? null : { x: event.clientX, y: event.clientY, open: sidesAt?.(event.clientX, event.clientY) ?? CLOSED });
   }
 
   function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
@@ -257,15 +287,35 @@ export default function BoardCard({
     if (!drag) return;
     if (drag.outside && onDropOutside) {
       // Another screen takes it, or it goes back where it was picked up.
-      void onDropOutside(drag.grab).then((taken) => {
-        setLeaving(false);
-        if (taken) setGone(true);
-        else setPos({ left: drag.originLeft, top: drag.originTop });
-      });
+      const back = () => {
+        setGone(false);
+        setPos({ left: drag.originLeft, top: drag.originTop });
+      };
+      void onDropOutside(gripOf(drag)).then(
+        (taken) => {
+          setLeaving(false);
+          if (!taken) return back();
+          setGone(true);
+          // The board reloads without it; if the other screen couldn't save
+          // it, it is still this one's.
+          setTimeout(back, TAKEN_MS);
+        },
+        () => {
+          setLeaving(false);
+          back();
+        },
+      );
       return;
     }
-    if (drag.moved) onMove(Math.round(pos.left), Math.round(pos.top));
-    else onOpen();
+    if (drag.across) onDragOutside?.(null);
+    setLeaving(false);
+    if (drag.moved) {
+      // Whole on this screen, where the pointer is.
+      const left = Math.round(clamp(pos.left, bounds.left, bounds.right - size.width));
+      const top = Math.round(clamp(pos.top, bounds.top, bounds.bottom - size.height));
+      setPos({ left, top });
+      onMove(left, top);
+    } else onOpen();
   }
 
   /** Windows took the pointer away mid drag: the card goes back where it was picked up. */
@@ -275,7 +325,7 @@ export default function BoardCard({
     setHeld(false);
     onHold?.(null);
     if (!drag?.moved) return;
-    if (drag.outside) onDragOutside?.(drag.grab, false);
+    if (drag.across) onDragOutside?.(null);
     setLeaving(false);
     setPos({ left: drag.originLeft, top: drag.originTop });
   }
@@ -407,7 +457,7 @@ export default function BoardCard({
         height: size.height,
         transform: held ? "scale(1.02)" : upright ? undefined : `rotate(${cardTilt(note.id)}deg)`,
         zIndex: held ? 30 : hot ? 15 : 10,
-        opacity: gone ? 0 : leaving ? 0.45 : dimmed ? DIMMED_OPACITY : 1,
+        opacity: gone ? 0 : dimmed ? DIMMED_OPACITY : 1,
         pointerEvents: gone ? "none" : undefined,
         transition: "opacity var(--duration-base) var(--ease-out)",
         // A control's focus ring in the paper's ink (index.css).

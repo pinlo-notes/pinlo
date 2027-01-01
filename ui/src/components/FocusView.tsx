@@ -22,6 +22,7 @@ import {
   isHome,
   leastZoom,
   MAX_ZOOM,
+  openSides,
   openingView,
   panBelow,
   pickedApp,
@@ -52,7 +53,7 @@ import { useOverlay } from "../store/overlay";
 import { remindersForNote, useReminders } from "../store/reminders";
 import { useTags } from "../store/tags";
 import type { Attachment, BoardGhost, BoardSpot, FocusNote, FocusNotesResponse, Note, NoteTag, SearchHit, Tag, TagId } from "../types";
-import BoardCard, { type CardBox } from "./focus/BoardCard";
+import BoardCard, { type CardBox, type Grip } from "./focus/BoardCard";
 import FilterPanel from "./focus/FilterPanel";
 import SearchPanel from "./focus/SearchPanel";
 import { useBoardView, type Canvas } from "./focus/useBoardView";
@@ -650,9 +651,10 @@ export default function FocusView({ monitor }: FocusViewProps) {
   // Each screen is a board with its own cards. A card dragged off this
   // window lands on the screen under the pointer: that window draws its
   // outline while it is held there, then takes it where it is let go.
-  const [ghost, setGhost] = useState<BoardGhost | null>(null);
+  const [ghost, setGhost] = useState<(BoardGhost & { at?: { left: number; top: number } }) | null>(null);
   const viewRef = useRef(view);
-  const hoverAtRef = useRef(0);
+  /** What the other screens are being told: one call at a time, then the latest. */
+  const hoverRef = useRef<{ busy: Promise<void> | null; next?: BoardGhost | null }>({ busy: null });
   const sayRef = useRef(say);
   useLayoutEffect(() => {
     viewRef.current = view;
@@ -680,14 +682,19 @@ export default function FocusView({ monitor }: FocusViewProps) {
       keep(await host.onBoardGhost?.((next) => setGhost(next)));
       keep(
         await host.onBoardCardArrived?.((arrival) => {
-          setGhost(null);
-          const { left, top } = cardCorner(arrival, viewRef.current);
+          // Whole on this screen, and drawn there until the board has it.
+          const shown = visibleRect(viewRef.current, canvasRef.current.screen);
+          const corner = cardCorner(arrival, viewRef.current);
+          const left = Math.round(Math.max(shown.left, Math.min(corner.left, shown.right - arrival.width)));
+          const top = Math.round(Math.max(shown.top, Math.min(corner.top, shown.bottom - arrival.height)));
+          setGhost({ ...arrival, at: { left, top } });
           // Saving it here moves it to this screen; the shell then tells
           // every window, this one included, to reload.
-          host.moveBoardCard(monitor, arrival.noteId, left, top, null, null).catch(() => {
-            sayRef.current("Pinlo couldn't move that card to this screen. It's back where it was.");
-            void loadNotes();
-          });
+          host
+            .moveBoardCard(monitor, arrival.noteId, left, top, null, null)
+            .catch(() => sayRef.current("Pinlo couldn't move that card to this screen. It's back where it was."))
+            .then(loadNotes)
+            .finally(() => setGhost(null));
         }),
       );
     });
@@ -697,19 +704,37 @@ export default function FocusView({ monitor }: FocusViewProps) {
     };
   }, [loadNotes, loadTags, loadReminders, monitor]);
 
-  const dragOutside = useCallback((note: FocusNote, grab: { x: number; y: number }, outside: boolean) => {
-    // At most every 40 ms: each one asks the shell where the pointer is. Back
-    // inside always goes, so the other screen's outline is cleared.
-    const now = Date.now();
-    if (outside && now - hoverAtRef.current < 40) return;
-    hoverAtRef.current = now;
-    void platform().then((host) => host.boardDragHover?.(monitor, ghostOf(note, grab)));
-  }, [monitor]);
+  const dragOutside = useCallback(
+    (ghost: BoardGhost | null) => {
+      const hover = hoverRef.current;
+      hover.next = ghost;
+      if (hover.busy) return;
+      const send = async () => {
+        const host = await platform();
+        while (hover.next !== undefined) {
+          const next = hover.next;
+          delete hover.next;
+          await Promise.resolve(host.boardDragHover?.(monitor, next)).catch(() => undefined);
+        }
+      };
+      hover.busy = send().finally(() => {
+        hover.busy = null;
+      });
+    },
+    [monitor],
+  );
 
-  async function dropOutside(note: FocusNote, grab: { x: number; y: number }): Promise<boolean> {
-    const host = await platform();
-    return (await host.boardDragDrop?.(monitor, ghostOf(note, grab))) ?? false;
-  }
+  const dropOutside = useCallback(
+    async (ghost: BoardGhost): Promise<boolean> => {
+      // Nothing said about the drag may arrive after the drop.
+      const hover = hoverRef.current;
+      delete hover.next;
+      await hover.busy;
+      const host = await platform();
+      return (await host.boardDragDrop?.(monitor, ghost)) ?? false;
+    },
+    [monitor],
+  );
 
   // The board catches up when an overlay closes: an edit, a new note, a
   // card trashed or archived from View.
@@ -1248,19 +1273,40 @@ export default function FocusView({ monitor }: FocusViewProps) {
               onComplete={() => {
                 if (reminder) void completeReminder(reminder.id);
               }}
-              onDragOutside={data.all_screens ? (grab, outside) => dragOutside(note, grab, outside) : undefined}
-              onDropOutside={data.all_screens ? (grab) => dropOutside(note, grab) : undefined}
+              sidesAt={data.all_screens ? (x, y) => openSides(x, y, screenSize, data.others ?? []) : undefined}
+              onDragOutside={
+                data.all_screens ? (at) => dragOutside(at && ghostOf(note, tagsByNote.get(note.id) ?? [], at)) : undefined
+              }
+              onDropOutside={
+                data.all_screens ? (at) => dropOutside(ghostOf(note, tagsByNote.get(note.id) ?? [], at)) : undefined
+              }
             />
           );
         })}
-        {ghost && (
-          // A card being dragged in from another screen.
+        {ghost?.face && (
+          // A card being dragged in from another screen: the card itself, as
+          // much of it as is over this one.
           <div
             data-board-ghost={ghost.noteId}
             aria-hidden="true"
             className="focus-board-ghost absolute"
-            style={{ ...cardCorner(ghost, view), width: ghost.width, height: ghost.height }}
-          />
+            style={ghost.at ?? cardCorner(ghost, view)}
+          >
+            <BoardCard
+              note={{ ...ghost.face.note, card: { ...ghost.face.note.card, x: 0, y: 0 } }}
+              tags={ghost.face.tags}
+              bounds={bounds}
+              zoom={view.zoom}
+              carried
+              reminder={null}
+              now={now}
+              onOpen={NOTHING}
+              onMove={NOTHING}
+              onResize={NOTHING}
+              onSnooze={NOTHING}
+              onComplete={NOTHING}
+            />
+          </div>
         )}
         </div>
       )}
@@ -1479,10 +1525,17 @@ function ZoomButton({
   );
 }
 
-/** A card's outline, for the screen it is dragged to. */
-function ghostOf(note: FocusNote, grab: { x: number; y: number }): BoardGhost {
-  return { noteId: note.id, grabX: grab.x, grabY: grab.y, width: note.card.width, height: note.card.height };
+/** As much of a note's words as a card can show: a drag sends them many times a second. */
+const FACE_WORDS = 1000;
+
+/** A card on its way to another screen. */
+function ghostOf(note: FocusNote, tags: Tag[], at: Grip): BoardGhost {
+  const face = { note: { ...note, body_md: note.body_md.slice(0, FACE_WORDS) }, tags };
+  return { noteId: note.id, ...at, width: note.card.width, height: note.card.height, face };
 }
+
+/** A card another screen is dragging answers nothing here. */
+const NOTHING = () => undefined;
 
 /** Each note's tags, A–Z. */
 function groupTags(tags: Tag[], noteTags: NoteTag[]): Map<string, Tag[]> {

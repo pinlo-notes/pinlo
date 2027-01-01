@@ -1611,6 +1611,9 @@ pub struct FocusNotesResponse {
     /// Whether a card dragged off this window goes to the screen under the
     /// pointer ("every screen" on).
     pub all_screens: bool,
+    /// The other screens' focus windows with "every screen" on, in this
+    /// window's CSS px: the sides a dragged card can leave by.
+    pub others: Vec<CssRect>,
     /// The board's place and its label, for the chip.
     pub place: String,
     pub place_label: String,
@@ -2031,6 +2034,11 @@ pub fn focus_notes<R: Runtime>(
         board,
         bar,
         all_screens,
+        others: if all_screens {
+            other_screens(&monitors, monitor)
+        } else {
+            Vec::new()
+        },
         place,
         place_label,
         places,
@@ -2689,7 +2697,7 @@ pub(crate) fn drop_point(
         return None;
     }
     let m = &monitors[target];
-    let scale = if m.scale > 0.0 { m.scale } else { 1.0 };
+    let scale = scale_of(m);
     Some((
         target,
         (x - f64::from(m.bounds.x)) / scale,
@@ -2697,39 +2705,82 @@ pub(crate) fn drop_point(
     ))
 }
 
-/// Tells each focus window whether to draw the outline of a card being
-/// dragged in from another screen; returns where the pointer would land.
-fn relay_ghost<R: Runtime>(
-    app: &AppHandle<R>,
-    source: usize,
-    ghost: Option<&BoardGhost>,
-) -> Result<Option<(usize, f64, f64)>, String> {
-    let monitors = pinlo_platform::monitors().map_err(|e| e.to_string())?;
-    let cursor = app.cursor_position().map_err(|e| e.to_string())?;
-    let landing = drop_point(&monitors, (cursor.x, cursor.y), source, |i| {
-        app.get_webview_window(&focus_window_label(i)).is_some()
-    });
-    for index in 0..monitors.len() {
-        let label = focus_window_label(index);
-        if app.get_webview_window(&label).is_none() {
-            continue;
-        }
-        let here = match (ghost, landing) {
-            (Some(ghost), Some((target, x, y))) if target == index => Some(BoardGhost {
-                x,
-                y,
-                ..ghost.clone()
-            }),
-            _ => None,
-        };
-        let _ = app.emit_to(&label, BOARD_GHOST_EVENT, here);
-    }
-    Ok(landing)
+/// A rectangle in a window's CSS px.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CssRect {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
 }
 
-/// A card dragged across screens, as the window under the pointer draws it:
-/// the pointer (`x`, `y`, that window's CSS px; filled in by the shell),
-/// where the card was held (`grab_x`, `grab_y`, board units) and its size.
+fn scale_of(monitor: &Monitor) -> f64 {
+    if monitor.scale > 0.0 {
+        monitor.scale
+    } else {
+        1.0
+    }
+}
+
+/// Every screen but `this`, in that one's CSS px from its corner.
+fn other_screens(monitors: &[Monitor], this: usize) -> Vec<CssRect> {
+    let Some(here) = monitors.get(this) else {
+        return Vec::new();
+    };
+    let scale = scale_of(here);
+    let css = |at: i32, origin: i32| f64::from(at - origin) / scale;
+    monitors
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != this)
+        .map(|(_, m)| CssRect {
+            left: css(m.bounds.x, here.bounds.x),
+            top: css(m.bounds.y, here.bounds.y),
+            right: css(m.bounds.x + m.bounds.width, here.bounds.x),
+            bottom: css(m.bounds.y + m.bounds.height, here.bounds.y),
+        })
+        .collect()
+}
+
+/// A point in `source`'s CSS px as a virtual-screen pixel, past its edges too.
+fn screen_point(monitors: &[Monitor], source: usize, x: f64, y: f64) -> Option<(f64, f64)> {
+    let m = monitors.get(source)?;
+    let scale = scale_of(m);
+    Some((
+        f64::from(m.bounds.x) + x * scale,
+        f64::from(m.bounds.y) + y * scale,
+    ))
+}
+
+/// Gives every focus window but `source` (and `except`) the card being
+/// dragged, with the pointer in that window's CSS px, so the part of it that
+/// is over that screen is drawn there. `None` takes it away.
+fn relay_ghost<R: Runtime>(
+    app: &AppHandle<R>,
+    monitors: &[Monitor],
+    source: usize,
+    ghost: Option<&BoardGhost>,
+    except: Option<usize>,
+) {
+    let point = ghost.and_then(|ghost| screen_point(monitors, source, ghost.x, ghost.y));
+    for (index, m) in monitors.iter().enumerate() {
+        let label = focus_window_label(index);
+        if index == source || except == Some(index) || app.get_webview_window(&label).is_none() {
+            continue;
+        }
+        let here = ghost.zip(point).map(|(ghost, (x, y))| BoardGhost {
+            x: (x - f64::from(m.bounds.x)) / scale_of(m),
+            y: (y - f64::from(m.bounds.y)) / scale_of(m),
+            ..ghost.clone()
+        });
+        let _ = app.emit_to(&label, BOARD_GHOST_EVENT, here);
+    }
+}
+
+/// A card dragged across screens: the pointer (`x`, `y`, CSS px of the
+/// window it comes from, then of the one it is sent to), where the card was
+/// held (`grab_x`, `grab_y`, board units), its size, and what the page needs
+/// to draw it (passed on as it is).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardGhost {
@@ -2742,26 +2793,31 @@ pub struct BoardGhost {
     pub grab_y: f64,
     pub width: f64,
     pub height: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<serde_json::Value>,
 }
 
-/// While a card is dragged outside its window (every screen on): the window
-/// under the pointer draws its outline, every other window none.
+/// While a dragged card is past its window's edge (every screen on): the
+/// other windows draw what is over them. `ghost: null`: it is back.
 #[tauri::command]
 pub fn board_drag_hover<R: Runtime>(
     app: AppHandle<R>,
     monitor: usize,
-    ghost: BoardGhost,
+    ghost: Option<BoardGhost>,
 ) -> Result<(), String> {
     if !focus_all_screens(&app) {
         return Ok(());
     }
-    relay_ghost(&app, monitor, Some(&ghost)).map(|_| ())
+    let monitors = pinlo_platform::monitors().map_err(|e| e.to_string())?;
+    relay_ghost(&app, &monitors, monitor, ghost.as_ref(), None);
+    Ok(())
 }
 
 /// A card let go outside its window: if the pointer is over another
 /// screen's focus window, that window takes the card (it saves the spot,
 /// which moves the card to its screen) and this returns true; otherwise
-/// false, and the card goes back. Every outline is cleared either way.
+/// false, and the card goes back. Every other window stops drawing it; the
+/// one that takes it does so itself once its board has the card.
 #[tauri::command]
 pub fn board_drag_drop<R: Runtime>(
     app: AppHandle<R>,
@@ -2771,7 +2827,14 @@ pub fn board_drag_drop<R: Runtime>(
     if !focus_all_screens(&app) {
         return Ok(false);
     }
-    let Some((target, x, y)) = relay_ghost(&app, monitor, None)? else {
+    let monitors = pinlo_platform::monitors().map_err(|e| e.to_string())?;
+    let landing = screen_point(&monitors, monitor, ghost.x, ghost.y).and_then(|point| {
+        drop_point(&monitors, point, monitor, |i| {
+            app.get_webview_window(&focus_window_label(i)).is_some()
+        })
+    });
+    relay_ghost(&app, &monitors, monitor, None, landing.map(|(i, _, _)| i));
+    let Some((target, x, y)) = landing else {
         return Ok(false);
     };
     let arrival = BoardGhost { x, y, ..ghost };
@@ -3815,6 +3878,43 @@ mod tests {
             is_primary: false,
         });
         screens
+    }
+
+    /// Three screens as on a real desk: the left one at 150 % and higher up.
+    /// A point past a window's edge is the next screen's, whatever the
+    /// scales, and each window knows where the others are.
+    #[test]
+    fn a_drag_crosses_screens_of_different_scales() {
+        let mut screens = monitors();
+        screens[0].bounds = Rect::new(-4480, -521, 2560, 1600);
+        screens[0].scale = 1.5;
+        for x in [-1920, 0] {
+            let mut screen = monitors().remove(0);
+            screen.bounds = Rect::new(x, 0, 1920, 1080);
+            screens.push(screen);
+        }
+        let all = |_: usize| true;
+        let over = |source, x, y| {
+            drop_point(
+                &screens,
+                screen_point(&screens, source, x, y).unwrap(),
+                source,
+                all,
+            )
+        };
+        // From the centre, 30 px past its left edge.
+        let (target, x, y) = over(1, -30.0, 450.0).unwrap();
+        assert_eq!(target, 0);
+        assert!((x - 2530.0 / 1.5).abs() < 0.01 && (y - 971.0 / 1.5).abs() < 0.01);
+        // And back, from the left one's own px; and on to the right.
+        assert_eq!(over(0, 2590.0 / 1.5, 971.0 / 1.5).unwrap().0, 1);
+        assert_eq!(over(1, 1950.0, 450.0), Some((2, 30.0, 450.0)));
+        assert_eq!(over(1, 900.0, 450.0), None);
+
+        let beside = other_screens(&screens, 1);
+        assert_eq!(beside.len(), 2);
+        assert_eq!((beside[0].right, beside[1].left), (0.0, 1920.0));
+        assert_eq!((beside[0].top, beside[0].bottom), (-521.0, 1079.0));
     }
 
     /// With focus mode on every screen, each window shows the

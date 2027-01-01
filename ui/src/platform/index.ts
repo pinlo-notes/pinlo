@@ -213,10 +213,10 @@ export interface PinloPlatform {
   setBoardLayout(monitor: number, positions: BoardSpot[], cleared: NoteId[]): Promise<void>;
   /**
    * Focus mode on every screen, desktop only: while a card is
-   * dragged outside this window, the window under the pointer draws its
-   * outline (`onBoardGhost`).
+   * dragged past this window's edge, the other windows draw what is over
+   * them (`onBoardGhost`); `null` once none of it is.
    */
-  boardDragHover?(monitor: number, ghost: BoardGhost): Promise<void>;
+  boardDragHover?(monitor: number, ghost: BoardGhost | null): Promise<void>;
   /**
    * A card let go outside this window: true if another screen's window took
    * it (`onBoardCardArrived` there), false if it goes back.

@@ -31,6 +31,7 @@ import {
   edgePan,
   fitAll,
   leastZoom,
+  openSides,
   softPan,
   wheelZoom,
   zoomStop,
@@ -362,5 +363,14 @@ describe("a trackpad on the board", () => {
     expect(edgePan(0, 300, screen).x).toBeGreaterThan(edgePan(20, 300, screen).x);
     expect(edgePan(999, 300, screen).x).toBe(-900);
     expect(edgePan(500, 599, screen).y).toBe(-900);
+  });
+
+  it("a side with another screen beside it is a way through, only where that screen is", () => {
+    // To the left, a taller screen at another scale, a hair off; its foot ends at 400.
+    const others = [{ left: -1700, top: -350, right: -0.4, bottom: 400 }];
+    expect(openSides(5, 300, screen, others)).toEqual({ left: true, top: false, right: false, bottom: false });
+    expect(openSides(5, 500, screen, others).left).toBe(false);
+    expect(edgePan(0, 300, screen, openSides(0, 300, screen, others)).x).toBe(0);
+    expect(edgePan(0, 500, screen, openSides(0, 500, screen, others)).x).toBe(900);
   });
 });

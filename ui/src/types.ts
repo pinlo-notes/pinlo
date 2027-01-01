@@ -449,9 +449,10 @@ export interface BoardSpot {
 }
 
 /**
- * A card dragged across screens in focus mode: the pointer in the
- * receiving window's CSS px (`x`, `y`, filled in by the shell), where the
- * card was held (board units) and its size.
+ * A card dragged across screens in focus mode: the pointer in the window's
+ * own CSS px (`x`, `y`: the sender's, which the shell turns into the
+ * receiver's), where the card was held (board units), its size, and what is
+ * on it, so the other screen draws the card itself.
  */
 export interface BoardGhost {
   noteId: NoteId;
@@ -461,6 +462,7 @@ export interface BoardGhost {
   grabY: number;
   width: number;
   height: number;
+  face?: { note: FocusNote; tags: Tag[] };
 }
 
 /** A place the board's chip can switch to. */
@@ -486,6 +488,8 @@ export interface FocusNotesResponse {
   bar: boolean;
   /** "Every screen" on: a card dragged off this window moves to the screen under the pointer. */
   all_screens: boolean;
+  /** With every screen on, the other screens, in this window's CSS px. */
+  others?: { left: number; top: number; right: number; bottom: number }[];
   /** The board's place and its label. */
   place: string;
   place_label: string;
