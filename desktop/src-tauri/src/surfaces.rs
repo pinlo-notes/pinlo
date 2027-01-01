@@ -1809,6 +1809,11 @@ fn enter_focus_inner<R: Runtime>(
             WebviewUrl::App(format!("index.html?focus={index}").into()),
         )
         .initialization_script(window_script(app))
+        // Off by default, and with it a trackpad's pinch never reaches the
+        // page at all. The board zooms itself (`useBoardView.ts`), so the
+        // browser's own page zoom, which comes with it, is kept off.
+        .zoom_hotkeys_enabled(true)
+        .initialization_script(NO_PAGE_ZOOM)
         .title("Pinlo focus")
         .transparent(true)
         .decorations(false)
@@ -1936,6 +1941,17 @@ fn exit_focus_inner<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
     Ok(())
 }
+
+/// Keeps the browser's page zoom off in a window that takes a pinch: run
+/// before the page, so there is no moment without it, and anywhere in the
+/// window (the bar, a note). The page still gets the events; Ctrl Alt and a
+/// number are the editor's.
+const NO_PAGE_ZOOM: &str = r#"
+addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { capture: true, passive: false });
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey && !e.altKey && ["0", "+", "=", "-", "_"].includes(e.key)) e.preventDefault();
+}, { capture: true });
+"#;
 
 /// What one focus window (`index.html?focus=<monitor>`) shows: on the board's
 /// screen, the bar and its place's cards; on any other ("every screen"), the
@@ -3754,6 +3770,12 @@ mod tests {
             .matches(".initialization_script(window_script(app))")
             .count();
         assert_eq!(told, built, "a window built without the platform script");
+        // One that takes a pinch must not zoom its page with it.
+        assert_eq!(code.matches(".zoom_hotkeys_enabled(true)").count(), 1);
+        assert_eq!(
+            code.matches(".initialization_script(NO_PAGE_ZOOM)").count(),
+            1
+        );
     }
 
     /// Every window this file focuses goes through `give_focus`, so there

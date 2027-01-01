@@ -1155,7 +1155,7 @@ describe("FocusView", () => {
     await screen.findByText("Errand");
     const canvas = document.querySelector<HTMLElement>("[data-board-canvas]");
     expect(canvas?.style.transform).toBe("translate(0px, 0px) scale(1)");
-    expect(screen.queryByRole("group", { name: "Board view" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Board view" }).textContent).toContain("100 %");
 
     fireEvent.wheel(screen.getByTestId("focus-backdrop"), { deltaY: 200, ctrlKey: true, clientX: 0, clientY: 0 });
     // exp(-0.4) ≈ 67 %, around the pointer at the origin.
@@ -1164,7 +1164,7 @@ describe("FocusView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /reset the view/i }));
     await waitFor(() => expect(canvas?.style.transform).toBe("translate(0px, 0px) scale(1)"));
-    expect(screen.queryByRole("group", { name: "Board view" })).toBeNull();
+    expect(screen.getByRole("button", { name: /reset the view/i }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("the wheel pans, Shift+wheel sideways, and Ctrl 0 comes home", async () => {
@@ -1223,7 +1223,8 @@ describe("FocusView", () => {
 
     await screen.findByText("Errand");
     fireEvent.keyDown(window, { key: "-", ctrlKey: true });
-    await waitFor(() => expect(screen.getByRole("group", { name: "Board view" })).toBeTruthy());
+    const canvas = document.querySelector<HTMLElement>("[data-board-canvas]");
+    await waitFor(() => expect(canvas?.style.transform).toMatch(/scale\(0\.90909/));
     const zoom = 1 / 1.1;
 
     const card = await boardCard("Errand");
@@ -1232,6 +1233,134 @@ describe("FocusView", () => {
     fireEvent.pointerUp(card, { pointerId: 1 });
 
     await waitFor(() => expect(moveBoardCard).toHaveBeenCalledWith(0, "note-1", 150, 120, null, null));
+  });
+
+  // ---- a trackpad on the board ----
+
+  /** The board's zoom and pan, off the canvas. */
+  function boardView() {
+    const transform = document.querySelector<HTMLElement>("[data-board-canvas]")?.style.transform ?? "";
+    const [x, y, zoom] = (transform.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+    return { x: x ?? NaN, y: y ?? NaN, zoom: zoom ?? NaN };
+  }
+
+  it("a pinch keeps the board under the fingers; Ctrl held on a wheel still takes small steps", async () => {
+    __setPlatform(focusPlatform());
+    render(<FocusView monitor={0} />);
+    await screen.findByText("Errand");
+    const glass = screen.getByTestId("focus-backdrop");
+
+    // Fingers 1.25 times as far apart, in four events: 100 × ln(1.25) in all.
+    for (let i = 0; i < 4; i++) fireEvent.wheel(glass, { deltaY: -25 * Math.log(1.25), ctrlKey: true, clientX: 400, clientY: 300 });
+    await waitFor(() => expect(boardView().zoom).toBeCloseTo(1.25));
+    // The board point under the pointer has not moved.
+    expect((400 - boardView().x) / 1.25).toBeCloseTo(400);
+
+    // Ctrl really down: a fine wheel's step is a fifth of that.
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    fireEvent.wheel(glass, { deltaY: -10, ctrlKey: true, clientX: 400, clientY: 300 });
+    await waitFor(() => expect(boardView().zoom).toBeCloseTo(1.25 * Math.exp(0.02)));
+  });
+
+  it("the zoom bar steps, and Fit shows every note, further out than 50 % if it must", async () => {
+    const far = { ...focusNote({ id: "far", title: "far" }), card: { x: 6000, y: 300, width: 224, height: 176 } };
+    __setPlatform(focusPlatform({ focusNotes: async () => boardResponse({ notes: [focusNote(), far] }) }));
+    render(<FocusView monitor={0} />);
+    await screen.findByText("far");
+
+    fireEvent.click(screen.getByRole("button", { name: /reset the view/i }));
+    await waitFor(() => expect(boardView()).toEqual({ x: 0, y: 0, zoom: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    await waitFor(() => expect(boardView().zoom).toBe(1.1));
+    // Two quick presses are two steps.
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    await waitFor(() => expect(boardView().zoom).toBe(0.9));
+
+    fireEvent.click(screen.getByRole("button", { name: /^fit/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Zoom out" }).getAttribute("aria-disabled")).toBe("true"));
+    const { x, zoom } = boardView();
+    expect(zoom).toBeLessThan(0.5);
+    expect(x + 100 * zoom).toBeGreaterThanOrEqual(0);
+    expect(x + 6224 * zoom).toBeLessThanOrEqual(1920);
+  });
+
+  it("Space and a drag move the board, from a card too, and neither opens the note nor closes the board", async () => {
+    const exitFocus = vi.fn(async () => undefined);
+    const moveBoardCard = vi.fn(async () => undefined);
+    __setPlatform(focusPlatform({ exitFocus, moveBoardCard }));
+    render(<FocusView monitor={0} />);
+    await screen.findByText("Errand");
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    const glass = screen.getByTestId("focus-backdrop");
+    const card = await boardCard("Errand");
+
+    fireEvent.keyDown(document.body, { key: " " });
+    expect(glass.className).toContain("focus-grab");
+    fireEvent.pointerDown(card, { pointerId: 5, button: 0, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(glass, { pointerId: 5, clientX: 170, clientY: 150 });
+    fireEvent.pointerUp(glass, { pointerId: 5, button: 0, clientX: 170, clientY: 150 });
+    fireEvent.click(glass);
+    expect(boardView()).toEqual({ x: -30, y: -50, zoom: 1 });
+
+    // A press with Space held but no drag does nothing either.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    fireEvent.pointerDown(glass, { pointerId: 6, button: 0, clientX: 900, clientY: 600 });
+    fireEvent.pointerUp(glass, { pointerId: 6, button: 0, clientX: 900, clientY: 600 });
+    fireEvent.click(glass);
+    // It keeps its Space from the button that has the keyboard (false: prevented).
+    expect(fireEvent.keyUp(document.body, { key: " " })).toBe(false);
+    expect(glass.className).not.toContain("focus-grab");
+    expect(moveBoardCard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(exitFocus).not.toHaveBeenCalled();
+
+    // Let go, a click on the glass closes as ever.
+    fireEvent.pointerDown(glass, { pointerId: 7, button: 0 });
+    fireEvent.pointerUp(glass, { pointerId: 7, button: 0 });
+    fireEvent.click(glass);
+    await waitFor(() => expect(exitFocus).toHaveBeenCalled());
+  });
+
+  it("a tap right after a scroll does not close the board; one a moment later does", async () => {
+    const exitFocus = vi.fn(async () => undefined);
+    __setPlatform(focusPlatform({ exitFocus }));
+    render(<FocusView monitor={0} />);
+    await screen.findByText("Errand");
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    const glass = screen.getByTestId("focus-backdrop");
+
+    fireEvent.wheel(glass, { deltaY: 12 });
+    fireEvent.click(glass);
+    expect(exitFocus).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    fireEvent.click(glass);
+    await waitFor(() => expect(exitFocus).toHaveBeenCalled());
+  });
+
+  it("a card held at the edge takes the board along, and is saved where it is let go", async () => {
+    const moveBoardCard = vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined);
+    __setPlatform(focusPlatform({ moveBoardCard }));
+    render(<FocusView monitor={0} />);
+    await screen.findByText("Errand");
+    const card = await boardCard("Errand");
+
+    // 100 in from the card's left at (100, 100), to the screen's right edge.
+    fireEvent.pointerDown(card, { pointerId: 8, button: 0, clientX: 200, clientY: 200 });
+    fireEvent.pointerMove(card, { pointerId: 8, clientX: 1919, clientY: 500 });
+    await waitFor(() => expect(boardView().x).toBeLessThan(-100));
+    // Back in: the board stops, and the card is still under the pointer.
+    fireEvent.pointerMove(card, { pointerId: 8, clientX: 900, clientY: 500 });
+    const { x } = boardView();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(boardView().x).toBe(x);
+    // Two fingers move it along too.
+    fireEvent.wheel(card, { deltaX: 40, deltaY: 0 });
+    const held = boardView().x;
+    expect(held).toBeCloseTo(x - 40);
+    fireEvent.pointerUp(card, { pointerId: 8 });
+    await waitFor(() => expect(moveBoardCard).toHaveBeenCalled());
+    expect(moveBoardCard.mock.calls[0]?.slice(2, 4)).toEqual([Math.round(900 - held - 100), 400]);
   });
 
   // ---- the overlay, Focused ----
@@ -1894,7 +2023,7 @@ describe("Focus mode's shortcut hints", () => {
     __setPlatform(focusPlatform());
     render(<FocusView monitor={0} />);
     await screen.findByText("Errand");
-    expect(shownHints()).toEqual(["/ search · Ctrl+0 reset zoom"]);
+    expect(shownHints()).toEqual(["/ search · Space drag to move · Ctrl+0 reset zoom"]);
     const input = screen.getByLabelText("Search notes");
     act(() => input.focus());
     fireEvent.change(input, { target: { value: "Water the plants" } });

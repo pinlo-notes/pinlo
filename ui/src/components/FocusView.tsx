@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
@@ -14,12 +15,13 @@ import {
   boardHits,
   BOARD_FOOT,
   cardsBelow,
-  clampView,
-  contentRect,
   cyclePaper,
+  fitAll,
   fitView,
   HOME_VIEW,
   isHome,
+  leastZoom,
+  MAX_ZOOM,
   openingView,
   panBelow,
   pickedApp,
@@ -33,6 +35,7 @@ import {
   tidyRows,
   visibleRect,
   zoomAt,
+  zoomStop,
   type BoardRect,
   type BoardView,
   type TidyColumn,
@@ -52,6 +55,7 @@ import type { Attachment, BoardGhost, BoardSpot, FocusNote, FocusNotesResponse, 
 import BoardCard, { type CardBox } from "./focus/BoardCard";
 import FilterPanel from "./focus/FilterPanel";
 import SearchPanel from "./focus/SearchPanel";
+import { useBoardView, type Canvas } from "./focus/useBoardView";
 import {
   ArrowDownIcon,
   ChevronDownIcon,
@@ -137,15 +141,22 @@ export default function FocusView({ monitor }: FocusViewProps) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  // The board as a canvas: zoomed and panned, never saved.
-  const [view, setView] = useState<BoardView>(HOME_VIEW);
   // The latest screen and cards, for the wheel's listener (outside React).
-  const canvasRef = useRef<{ screen: { width: number; height: number }; cards: BoardRect[] }>({
+  const canvasRef = useRef<Canvas>({
     screen: { width: 1, height: 1 },
     cards: [],
   });
-  // A middle-button drag in progress: the board pans with it.
+  // The board as a canvas: zoomed and panned, never saved.
+  const { view, setView, glideTo, settle, markMoved, justMoved, holdCard } = useBoardView(canvasRef);
+  // Space held: the board can be grabbed, with a trackpad as with a mouse.
+  const [grabbing, setGrabbing] = useState(false);
+  /** A drag with Space held has begun: its click opens and closes nothing, and its Space presses no button. */
+  const grabbedRef = useRef({ click: false, key: false });
+  // A drag of the board in progress, by the middle button or with Space: it pans along.
   const panRef = useRef<{ pointerId: number; x: number; y: number; origin: BoardView; moved: boolean } | null>(null);
+  const [panning, setPanning] = useState(false);
+  /** The cards the board shows, for Fit. */
+  const shownRef = useRef<BoardRect[]>([]);
   // Tidy is on or off per board (its button
   // turns it off again): on while the tidied layout stands, also while
   // another board is looked at. The toast's Undo, for 5 s, does the same.
@@ -237,7 +248,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
       if (match) useOverlay.getState().view(match, response.notes);
     }
     autoOpenedRef.current = true;
-  }, [monitor]);
+  }, [monitor, setView]);
 
   useEffect(() => {
     void loadTags();
@@ -304,6 +315,21 @@ export default function FocusView({ monitor }: FocusViewProps) {
     void useForeground.getState().start();
   }, [data]);
 
+  /** Zooms around the middle of the screen, in a glide. */
+  const zoomTo = useCallback(
+    (next: (zoom: number, least: number) => number) => {
+      const { screen, cards } = canvasRef.current;
+      const least = leastZoom(cards, screen);
+      glideTo((from) => settle(zoomAt(from, next(from.zoom, least), screen.width / 2, screen.height / 2, least)));
+    },
+    [glideTo, settle],
+  );
+
+  /** Fit: every card the board shows (what Filter hides is not counted). */
+  const showAll = useCallback(() => {
+    glideTo(() => settle(fitAll(shownRef.current, canvasRef.current.screen)));
+  }, [glideTo, settle]);
+
   async function exit() {
     await (await platform()).exitFocus();
   }
@@ -328,41 +354,36 @@ export default function FocusView({ monitor }: FocusViewProps) {
         searchRef.current?.focus();
       } else if (event.ctrlKey && (event.key === "0" || event.key === "=" || event.key === "+" || event.key === "-")) {
         event.preventDefault();
-        const { screen } = canvasRef.current;
-        if (event.key === "0") setView(HOME_VIEW);
-        else
-          setView((current) =>
-            settle(zoomAt(current, current.zoom * (event.key === "-" ? 1 / 1.1 : 1.1), screen.width / 2, screen.height / 2)),
-          );
+        if (event.key === "0") glideTo(() => HOME_VIEW);
+        else zoomTo((zoom) => zoom * (event.key === "-" ? 1 / 1.1 : 1.1));
+      } else if (event.ctrlKey && event.key === "9") {
+        event.preventDefault();
+        showAll();
+      } else if (event.key === " " && !event.ctrlKey && !event.altKey && !event.metaKey && !isTypingTarget(event.target)) {
+        // A focused button still gets its Space, unless the board is dragged with it.
+        if (onBoard(event.target) && !(event.target instanceof Element && event.target.closest("button"))) event.preventDefault();
+        if (event.repeat) return;
+        grabbedRef.current.key = false;
+        setGrabbing(true);
       }
     }
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.key !== " ") return;
+      if (grabbedRef.current.key) event.preventDefault();
+      grabbedRef.current.key = false;
+      setGrabbing(false);
+    }
+    const letGo = () => setGrabbing(false);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [overlayMode, placesOpen, filterOpen]);
-
-  /** A view kept within what there is to see. */
-  function settle(next: BoardView): BoardView {
-    const { screen, cards } = canvasRef.current;
-    return clampView(next, contentRect(screen, cards), screen);
-  }
-
-  useEffect(() => {
-    function onWheel(event: WheelEvent) {
-      const target = event.target as Element | null;
-      if (useOverlay.getState().mode !== "none") return;
-      if (target?.closest?.('[role="toolbar"], [role="dialog"], [data-focus-search], [data-focus-filter]')) return;
-      event.preventDefault();
-      if (event.ctrlKey) {
-        setView((current) => settle(zoomAt(current, current.zoom * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY)));
-      } else {
-        const dx = event.shiftKey ? event.deltaY : event.deltaX;
-        const dy = event.shiftKey ? 0 : event.deltaY;
-        setView((current) => settle({ ...current, x: current.x - dx, y: current.y - dy }));
-      }
-    }
-    window.addEventListener("wheel", onWheel, { passive: false });
-    return () => window.removeEventListener("wheel", onWheel);
-  }, []);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", letGo);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", letGo);
+      letGo();
+    };
+  }, [overlayMode, placesOpen, filterOpen, glideTo, showAll, zoomTo]);
 
   /** The places ticked in Filter, in the drop-down's order: the board is theirs while there are any. */
   const picked = data ? data.places.filter((place) => data.picks.includes(place.place)) : [];
@@ -607,7 +628,9 @@ export default function FocusView({ monitor }: FocusViewProps) {
 
   // Ctrl Shift Alt N while the board is open: its own New note.
   const openAddRef = useRef(openAddForm);
-  openAddRef.current = openAddForm;
+  useLayoutEffect(() => {
+    openAddRef.current = openAddForm;
+  });
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
     let cancelled = false;
@@ -629,19 +652,12 @@ export default function FocusView({ monitor }: FocusViewProps) {
   // outline while it is held there, then takes it where it is let go.
   const [ghost, setGhost] = useState<BoardGhost | null>(null);
   const viewRef = useRef(view);
-  viewRef.current = view;
   const hoverAtRef = useRef(0);
   const sayRef = useRef(say);
-  sayRef.current = say;
-
-  /** Where a card held `grab` in, under a pointer at client x, y, sits on this board. */
-  const cardCorner = useCallback((arrival: BoardGhost) => {
-    const { x: panX, y: panY, zoom } = viewRef.current;
-    return {
-      left: Math.round(((arrival.x ?? 0) - panX) / zoom - arrival.grabX),
-      top: Math.round(((arrival.y ?? 0) - panY) / zoom - arrival.grabY),
-    };
-  }, []);
+  useLayoutEffect(() => {
+    viewRef.current = view;
+    sayRef.current = say;
+  });
 
   useEffect(() => {
     const offs: Array<() => void> = [];
@@ -665,7 +681,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
       keep(
         await host.onBoardCardArrived?.((arrival) => {
           setGhost(null);
-          const { left, top } = cardCorner(arrival);
+          const { left, top } = cardCorner(arrival, viewRef.current);
           // Saving it here moves it to this screen; the shell then tells
           // every window, this one included, to reload.
           host.moveBoardCard(monitor, arrival.noteId, left, top, null, null).catch(() => {
@@ -679,20 +695,16 @@ export default function FocusView({ monitor }: FocusViewProps) {
       cancelled = true;
       offs.forEach((off) => off());
     };
-  }, [loadNotes, loadTags, loadReminders, monitor, cardCorner]);
+  }, [loadNotes, loadTags, loadReminders, monitor]);
 
-  function ghostOf(note: FocusNote, grab: { x: number; y: number }): BoardGhost {
-    return { noteId: note.id, grabX: grab.x, grabY: grab.y, width: note.card.width, height: note.card.height };
-  }
-
-  function dragOutside(note: FocusNote, grab: { x: number; y: number }, outside: boolean) {
+  const dragOutside = useCallback((note: FocusNote, grab: { x: number; y: number }, outside: boolean) => {
     // At most every 40 ms: each one asks the shell where the pointer is. Back
     // inside always goes, so the other screen's outline is cleared.
     const now = Date.now();
     if (outside && now - hoverAtRef.current < 40) return;
     hoverAtRef.current = now;
     void platform().then((host) => host.boardDragHover?.(monitor, ghostOf(note, grab)));
-  }
+  }, [monitor]);
 
   async function dropOutside(note: FocusNote, grab: { x: number; y: number }): Promise<boolean> {
     const host = await platform();
@@ -794,17 +806,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
     if (data && picked.length > 0) void switchPlace(data.place);
   }
 
-  const tagsByNote = useMemo(() => {
-    const byId = new Map(tags.map((tag) => [tag.id, tag]));
-    const map = new Map<string, Tag[]>();
-    for (const link of noteTags) {
-      const tag = byId.get(link.tag_id);
-      if (!tag) continue;
-      map.set(link.note_id, [...(map.get(link.note_id) ?? []), tag]);
-    }
-    for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name));
-    return map;
-  }, [tags, noteTags]);
+  const tagsByNote = useTagsByNote(tags, noteTags);
 
   // Search doubles as create: the board's cards that match stay
   // bright and the rest dim; matches that don't float here are listed apart.
@@ -837,6 +839,17 @@ export default function FocusView({ monitor }: FocusViewProps) {
     setIndicatorLow(bar.right + 8 > card.left);
   }, [data]);
 
+  // What the wheel, the zoom bar and Fit go by: the board as last drawn.
+  useLayoutEffect(() => {
+    if (data) {
+      canvasRef.current = {
+        screen: { width: data.monitor.width / data.scale, height: data.monitor.height / data.scale },
+        cards: notes.map(cardRect),
+      };
+    }
+    shownRef.current = visibleNotes.map(cardRect);
+  });
+
   if (error) {
     // The window is transparent, so a solid box keeps this readable.
     return (
@@ -847,11 +860,14 @@ export default function FocusView({ monitor }: FocusViewProps) {
   }
   if (!data) return null;
 
+  /** The board goes with the pointer from here. */
+  function startPan(event: ReactPointerEvent<HTMLDivElement>) {
+    panRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, origin: view, moved: false };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+
   const screenSize = { width: data.monitor.width / data.scale, height: data.monitor.height / data.scale };
-  canvasRef.current = {
-    screen: screenSize,
-    cards: notes.map(cardRect),
-  };
+  const furthestOut = leastZoom(notes.map(cardRect), screenSize);
   const bounds = visibleRect(view, screenSize);
   const placeIsApp = data.place.startsWith("app:");
   // The places Filter lists: none where the host can't show several, or
@@ -874,8 +890,25 @@ export default function FocusView({ monitor }: FocusViewProps) {
         const target = event.target as Element;
         if (target.closest('[role="toolbar"], [data-focus-search], [data-focus-filter]')) return;
         event.preventDefault();
-        panRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, origin: view, moved: false };
-        event.currentTarget.setPointerCapture?.(event.pointerId);
+        startPan(event);
+      }}
+      // With Space held the main button pans too, before a card or a button
+      // under it hears of the press.
+      onPointerDownCapture={(event) => {
+        grabbedRef.current.click = false;
+        if (!grabbing || event.button !== 0 || !data.board || overlayMode !== "none") return;
+        const target = event.target as Element;
+        if (target.closest(NOT_GRABBED)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        grabbedRef.current = { click: true, key: true };
+        startPan(event);
+      }}
+      onClickCapture={(event) => {
+        if (!grabbedRef.current.click) return;
+        grabbedRef.current.click = false;
+        event.preventDefault();
+        event.stopPropagation();
       }}
       // No browser autoscroll on a middle press.
       onMouseDown={(event) => {
@@ -888,12 +921,19 @@ export default function FocusView({ monitor }: FocusViewProps) {
         const dy = event.clientY - pan.y;
         if (!pan.moved && Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
         pan.moved = true;
+        setPanning(true);
+        markMoved();
         setView(settle({ ...pan.origin, x: pan.origin.x + dx, y: pan.origin.y + dy }));
       }}
       onPointerUp={(event) => {
         if (!panRef.current || panRef.current.pointerId !== event.pointerId) return;
         panRef.current = null;
+        setPanning(false);
         event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }}
+      onPointerCancel={() => {
+        panRef.current = null;
+        setPanning(false);
       }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -902,12 +942,14 @@ export default function FocusView({ monitor }: FocusViewProps) {
           setFilterOpen(false);
           return;
         }
+        // The tap that ends a scroll or a pinch is not a click on the glass.
+        if (justMoved()) return;
         const mountedAt = mountedAtRef.current;
         if (mountedAt === null || Date.now() - mountedAt < BACKDROP_CLICK_GRACE_MS) return;
         void exit();
       }}
       data-testid="focus-backdrop"
-      className={`relative h-screen w-screen overflow-hidden ${panRef.current?.moved ? "cursor-grabbing" : ""}`}
+      className={`relative h-screen w-screen overflow-hidden ${panning ? "focus-grabbing" : grabbing ? "focus-grab" : ""}`}
       // Rounded corners, 2.5 % of the screen's shorter side:
       //  27 px on a 1080-tall screen, 40 px on a 1600-tall one.
       // The window is transparent, so the desktop shows live in the corners.
@@ -923,7 +965,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
       {data.board && (
         <ShortcutHint
           show={boardFocused && overlayMode === "none"}
-          keys={["/ search", "Ctrl+0 reset zoom"]}
+          keys={["/ search", "Space drag to move", "Ctrl+0 reset zoom"]}
           ink="var(--color-focus-hint)"
           className="absolute"
           style={{ right: "3.5vmin", bottom: "2.5vmin" }}
@@ -1188,6 +1230,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
               tags={tagsByNote.get(note.id) ?? []}
               bounds={bounds}
               zoom={view.zoom}
+              onHold={holdCard}
               upright={tidyColumns !== null}
               dimmed={searching && !onBoardMatches.has(note.id)}
               reminder={reminder}
@@ -1216,7 +1259,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
             data-board-ghost={ghost.noteId}
             aria-hidden="true"
             className="focus-board-ghost absolute"
-            style={{ ...cardCorner(ghost), width: ghost.width, height: ghost.height }}
+            style={{ ...cardCorner(ghost, view), width: ghost.width, height: ghost.height }}
           />
         )}
         </div>
@@ -1234,7 +1277,7 @@ export default function FocusView({ monitor }: FocusViewProps) {
         <button
           type="button"
           data-more-below
-          onClick={() => setView(settle(panBelow(view, shownRects, screenSize)))}
+          onClick={() => glideTo((from) => settle(panBelow(from, shownRects, screenSize)))}
           className="focus-more-below absolute left-1/2 -translate-x-1/2"
         >
           <ArrowDownIcon size={17} />
@@ -1257,13 +1300,37 @@ export default function FocusView({ monitor }: FocusViewProps) {
         </div>
       )}
 
-      {data.board && !isHome(view) && (
+      {data.board && (
         <div role="group" aria-label="Board view" className="focus-zoom absolute">
-          <span aria-live="polite">{Math.round(view.zoom * 100)} %</span>
-          <span aria-hidden="true">·</span>
-          <button type="button" onClick={() => setView(HOME_VIEW)} aria-label="Reset the view to 100 % (Ctrl 0)">
-            Reset
-          </button>
+          <ZoomButton
+            label="Zoom out"
+            tip="Zoom out (Ctrl −)"
+            off={view.zoom <= furthestOut + 0.001}
+            onClick={() => zoomTo((zoom, least) => zoomStop(zoom, -1, least))}
+          >
+            −
+          </ZoomButton>
+          <ZoomButton
+            label={`Reset the view to 100 % (now ${Math.round(view.zoom * 100)} %)`}
+            tip="Back to 100 % (Ctrl 0)"
+            off={isHome(view)}
+            onClick={() => glideTo(() => HOME_VIEW)}
+            wide
+          >
+            <span aria-live="polite">{Math.round(view.zoom * 100)} %</span>
+          </ZoomButton>
+          <ZoomButton
+            label="Zoom in"
+            tip="Zoom in (Ctrl +)"
+            off={view.zoom >= MAX_ZOOM}
+            onClick={() => zoomTo((zoom, least) => zoomStop(zoom, 1, least))}
+          >
+            +
+          </ZoomButton>
+          <span aria-hidden="true" className="focus-zoom-line" />
+          <ZoomButton label="Fit every note on the screen" tip="Fit every note on the screen (Ctrl 9)" onClick={showAll}>
+            Fit
+          </ZoomButton>
         </div>
       )}
 
@@ -1378,10 +1445,78 @@ function BarTip({ children }: { children: ReactNode }) {
   );
 }
 
+/** One of the zoom bar's buttons. At its end it goes quiet but keeps the keyboard's place (not `disabled`). */
+function ZoomButton({
+  label,
+  tip,
+  off = false,
+  wide = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  tip: string;
+  off?: boolean;
+  wide?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="focus-tip-host relative">
+      <button
+        type="button"
+        aria-label={label}
+        aria-disabled={off || undefined}
+        onClick={off ? undefined : onClick}
+        className={wide ? "focus-zoom-wide" : undefined}
+      >
+        {children}
+      </button>
+      <span aria-hidden="true" className="focus-tip focus-tip-above">
+        {tip}
+      </span>
+    </div>
+  );
+}
+
+/** A card's outline, for the screen it is dragged to. */
+function ghostOf(note: FocusNote, grab: { x: number; y: number }): BoardGhost {
+  return { noteId: note.id, grabX: grab.x, grabY: grab.y, width: note.card.width, height: note.card.height };
+}
+
+/** Each note's tags, A–Z. */
+function groupTags(tags: Tag[], noteTags: NoteTag[]): Map<string, Tag[]> {
+  const byId = new Map(tags.map((tag) => [tag.id, tag]));
+  const map = new Map<string, Tag[]>();
+  for (const link of noteTags) {
+    const tag = byId.get(link.tag_id);
+    if (!tag) continue;
+    map.set(link.note_id, [...(map.get(link.note_id) ?? []), tag]);
+  }
+  for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+  return map;
+}
+
+function useTagsByNote(tags: Tag[], noteTags: NoteTag[]): Map<string, Tag[]> {
+  return useMemo(() => groupTags(tags, noteTags), [tags, noteTags]);
+}
+
+/** Where a card held `grab` in, under a pointer at client x, y, sits on a board seen in `view`. */
+function cardCorner(arrival: BoardGhost, view: BoardView): { left: number; top: number } {
+  return {
+    left: Math.round(((arrival.x ?? 0) - view.x) / view.zoom - arrival.grabX),
+    top: Math.round(((arrival.y ?? 0) - view.y) / view.zoom - arrival.grabY),
+  };
+}
+
 /** A card's place on the board, as a rectangle. */
 function cardRect(note: FocusNote): BoardRect {
   return { left: note.card.x, top: note.card.y, right: note.card.x + note.card.width, bottom: note.card.y + note.card.height };
 }
+
+/** What keeps its own presses while Space is held: the bars, the sheets and the cards outside the board. */
+const NOT_GRABBED =
+  '[role="toolbar"], [role="group"][aria-label="Board view"], [data-focus-search], [data-focus-filter], [data-focus-indicator], [data-tidy-toast], [data-more-below]';
 
 /** Where focus is not "on the board": its bar, a sheet, a panel, a menu, a dialog or a field. */
 const OFF_BOARD = '[role="toolbar"], [data-focus-search], [data-focus-filter], [role="menu"], [role="dialog"], [role="alertdialog"], input, textarea';

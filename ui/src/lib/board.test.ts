@@ -27,6 +27,13 @@ import {
   titleMatches,
   visibleRect,
   zoomAt,
+  betweenViews,
+  edgePan,
+  fitAll,
+  leastZoom,
+  softPan,
+  wheelZoom,
+  zoomStop,
 } from "./board";
 import { NOTE_COLORS } from "./colors";
 import type { FocusPlace, Note } from "../types";
@@ -281,5 +288,79 @@ describe("the opening view", () => {
     expect(cardsBelow(panned, cards, screen)).toBe(0);
     // With nothing below, it stays.
     expect(panBelow(panned, cards, screen)).toEqual(panned);
+  });
+});
+
+describe("a trackpad on the board", () => {
+  const screen = { width: 1000, height: 600 };
+  const content = { left: 0, top: 0, right: 1000, bottom: 600 };
+
+  it("a pinch to twice the distance is twice the size; a wheel's step is smaller", () => {
+    expect(wheelZoom(-100 * Math.log(2), true)).toBeCloseTo(2);
+    expect(wheelZoom(-100, false)).toBeCloseTo(Math.exp(0.2));
+  });
+
+  it("a pan slows into the end and never passes it or comes back", () => {
+    // Free in the middle: the fingers' own distance.
+    expect(softPan(HOME_VIEW, 100, 0, content, screen).x).toBe(100);
+    let view = HOME_VIEW;
+    let step = Infinity;
+    for (let i = 0; i < 80; i++) {
+      const next = softPan(view, 30, 0, content, screen);
+      const moved = next.x - view.x;
+      expect(moved).toBeGreaterThan(-1e-9);
+      expect(moved).toBeLessThanOrEqual(step + 1e-9);
+      step = moved;
+      view = next;
+    }
+    expect(view.x).toBeLessThanOrEqual(500);
+    expect(view.x).toBeGreaterThan(499);
+    // One big flick ends in the same place as its pieces, and back is free.
+    expect(softPan(HOME_VIEW, 2400, 0, content, screen).x).toBeCloseTo(view.x, 3);
+    expect(softPan(view, -30, 0, content, screen).x).toBeCloseTo(view.x - 30);
+  });
+
+  it("− and + stop at 100 %, and − goes as far out as Fit", () => {
+    expect(zoomStop(0.95, 1)).toBe(1);
+    expect(zoomStop(0.998, 1)).toBe(1.1);
+    expect(zoomStop(1.05, -1)).toBe(1);
+    expect(zoomStop(1.5, 1)).toBe(1.5);
+    expect(zoomStop(0.5, -1, 0.3)).toBe(0.3);
+  });
+
+  it("a glide that zooms keeps its still point still", () => {
+    const from = HOME_VIEW;
+    const to = zoomAt(from, 1.5, 400, 300);
+    for (const t of [0.2, 0.5, 0.9]) {
+      const view = betweenViews(from, to, t);
+      expect((400 - view.x) / view.zoom).toBeCloseTo(400);
+      expect((300 - view.y) / view.zoom).toBeCloseTo(300);
+    }
+    expect(betweenViews(from, to, 1)).toEqual(to);
+  });
+
+  it("Fit puts every card between the bars, and never grows them", () => {
+    const one = { left: 50, top: 50, right: 250, bottom: 200 };
+    expect(fitAll([one], screen).zoom).toBe(1);
+    expect(fitAll([], screen)).toEqual(HOME_VIEW);
+    const many = [one, { left: 4000, top: -900, right: 4200, bottom: -700 }];
+    const view = fitAll(many, screen);
+    for (const card of many) {
+      expect(card.left * view.zoom + view.x).toBeGreaterThanOrEqual(39.9);
+      expect(card.right * view.zoom + view.x).toBeLessThanOrEqual(960.1);
+      expect(card.top * view.zoom + view.y).toBeGreaterThanOrEqual(95.9);
+      expect(card.bottom * view.zoom + view.y).toBeLessThanOrEqual(512.1);
+    }
+    expect(leastZoom(many, screen)).toBe(view.zoom);
+    expect(leastZoom([one], screen)).toBe(MIN_ZOOM);
+    // And the ends of a pan leave it where Fit put it.
+    expect(clampView(view, contentRect(screen, many), screen, view.zoom)).toEqual(view);
+  });
+
+  it("the edge moves the board quicker the nearer, and the middle not at all", () => {
+    expect(edgePan(500, 300, screen)).toEqual({ x: 0, y: 0 });
+    expect(edgePan(0, 300, screen).x).toBeGreaterThan(edgePan(20, 300, screen).x);
+    expect(edgePan(999, 300, screen).x).toBe(-900);
+    expect(edgePan(500, 599, screen).y).toBe(-900);
   });
 });

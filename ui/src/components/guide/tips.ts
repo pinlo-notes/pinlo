@@ -166,6 +166,7 @@ const BOARD: readonly Tip[] = [
   { name: "Search", text: "Finds a note, or makes one: type a title and press Enter. Press / to jump here.", at: one(`${FOCUS} .focus-bar-field`) },
   { name: "Filter", text: "Shows several apps together, or only some tags or reminders.", at: one(`${FOCUS} button[aria-label="Filter notes"]`) },
   { name: "Tidy", text: "Lines the notes up in columns. Click it again to put them back.", at: one(`${FOCUS} button[aria-label^="Tidy"]`) },
+  { name: "Zoom", text: "− and + change the size, and Fit shows every note at once. On a trackpad, pinch. To move the board, scroll with two fingers, or hold Space and drag.", at: one('[role="group"][aria-label="Board view"]') },
   { name: "Hide notes", text: "Leaves Focus mode and puts your desktop notes away. Paused here: it’s the next step.", at: one(".focus-bar-hide"), hold: true },
   { name: "Focus is on", text: "Says which board this is. Its × leaves Focus mode. Paused here: it’s the next step.", at: one("[data-focus-indicator]"), hold: true },
   { name: "Resize", text: "Drag the corner to make the note bigger or smaller.", at: any('[data-board-card] button[aria-label^="Resize"]') },

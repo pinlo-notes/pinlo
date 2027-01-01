@@ -480,6 +480,11 @@ html.pinlo-paper-route #root {
   background: transparent;
 }
 
+/* A pinch on a touch screen doesn't zoom the page under the bar. */
+html.pinlo-focus-route {
+  touch-action: pan-x pan-y;
+}
+
 html.pinlo-paper-route body {
   overflow: hidden;
 }
@@ -1482,9 +1487,9 @@ html.pinlo-paper-route body {
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 6px 0 14px;
+  gap: 2px;
+  height: 38px;
+  padding: 0 4px;
   border-radius: 10px;
   background: var(--color-focus-bar);
   color: var(--color-focus-ink);
@@ -1492,19 +1497,53 @@ html.pinlo-paper-route body {
   font-size: 13.5px;
   font-variant-numeric: tabular-nums;
 }
-.focus-zoom > span[aria-hidden] {
-  color: var(--color-focus-hint);
+.focus-zoom-line {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--color-focus-line);
 }
-.focus-zoom > button {
-  height: 26px;
+.focus-zoom button {
+  display: block;
+  min-width: 32px;
+  height: 30px;
   padding: 0 9px;
   border-radius: 7px;
   font-weight: 700;
 }
-.focus-zoom > button:hover,
-.focus-zoom > button:focus-visible {
+/* Wide enough for "150 %", so the bar holds still as it counts. */
+.focus-zoom .focus-zoom-wide {
+  min-width: 62px;
+}
+.focus-zoom button[aria-disabled="true"] {
+  color: var(--color-focus-hint);
+  cursor: default;
+}
+.focus-zoom button:not([aria-disabled="true"]):hover,
+.focus-zoom button:focus-visible {
   background: var(--color-focus-control);
   outline: none;
+}
+/* The bar sits at the screen's foot, so its tips go up, from the left. */
+.focus-tip.focus-tip-above {
+  top: auto;
+  bottom: calc(100% + 12px);
+  left: 0;
+  transform: none;
+}
+/* The mouse's tip goes before the keyboard's: never two at once. */
+.focus-zoom:has(.focus-tip-host:hover) > .focus-tip-host:not(:hover) > .focus-tip {
+  display: none;
+}
+
+/* Space held: a hand over everything on the board, closed while it drags. */
+.focus-grab [data-board-canvas] *,
+.focus-grab {
+  cursor: grab !important;
+}
+.focus-grabbing [data-board-canvas] *,
+.focus-grabbing {
+  cursor: grabbing !important;
 }
 
 /* Tidy (focused-tidy-*): a column's header pill, "#work · 3", and

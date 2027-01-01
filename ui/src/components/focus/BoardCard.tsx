@@ -86,6 +86,8 @@ interface BoardCardProps {
   upright?: boolean;
   reminder: Reminder | null;
   now: number;
+  /** Held mid drag with the pointer here, window px; `null` once let go. Near an edge the board moves along. */
+  onHold?: ((point: { x: number; y: number } | null) => void) | undefined;
   onOpen: () => void;
   onMove: (left: number, top: number) => void;
   onResize: (width: number, height: number) => void;
@@ -122,6 +124,7 @@ export default function BoardCard({
   upright = false,
   reminder,
   now,
+  onHold,
   onOpen,
   onMove,
   onResize,
@@ -143,6 +146,10 @@ export default function BoardCard({
     startY: number;
     originLeft: number;
     originTop: number;
+    /** The board point under the pointer at the press: the card moves by the board, which may itself be moving. */
+    from: { x: number; y: number };
+    lastX: number;
+    lastY: number;
     moved: boolean;
     /** Where the card was held, board px from its corner. */
     grab: { x: number; y: number };
@@ -172,6 +179,30 @@ export default function BoardCard({
   const pictures = showLocked ? [] : (note.images ?? []);
   const due = reminder ? effectiveDueAt(reminder) : null;
 
+  /** The board point under a window point, in this view. */
+  function boardPoint(clientX: number, clientY: number) {
+    return { x: bounds.left + clientX / zoom, y: bounds.top + clientY / zoom };
+  }
+
+  /** The card under the pointer that holds it, kept on the screen. */
+  function follow(drag: NonNullable<typeof dragRef.current>) {
+    const at = boardPoint(drag.lastX, drag.lastY);
+    setPos({
+      left: clamp(drag.originLeft + at.x - drag.from.x, bounds.left, bounds.right - size.width),
+      top: clamp(drag.originTop + at.y - drag.from.y, bounds.top, bounds.bottom - size.height),
+    });
+  }
+
+  // The board moved under a held card (the edge, a two-finger scroll, a
+  // pinch): the card stays with the pointer.
+  const followRef = useRef(follow);
+  useLayoutEffect(() => {
+    followRef.current = follow;
+  });
+  useLayoutEffect(() => {
+    if (dragRef.current?.moved) followRef.current(dragRef.current);
+  }, [bounds.left, bounds.top, zoom]);
+
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     // Only the primary button drags a card; the middle one pans the board.
     if (event.button !== 0) return;
@@ -183,6 +214,9 @@ export default function BoardCard({
       startY: event.clientY,
       originLeft: pos.left,
       originTop: pos.top,
+      from: boardPoint(event.clientX, event.clientY),
+      lastX: event.clientX,
+      lastY: event.clientY,
       moved: false,
       grab: { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom },
       outside: false,
@@ -207,16 +241,18 @@ export default function BoardCard({
         setLeaving(outside);
       }
     }
-    setPos({
-      left: clamp(drag.originLeft + dx / zoom, bounds.left, bounds.right - size.width),
-      top: clamp(drag.originTop + dy / zoom, bounds.top, bounds.bottom - size.height),
-    });
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    follow(drag);
+    // Off this window it is on its way to another screen: this board stays.
+    onHold?.(drag.outside ? null : { x: event.clientX, y: event.clientY });
   }
 
   function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     dragRef.current = null;
     setHeld(false);
+    onHold?.(null);
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     if (!drag) return;
     if (drag.outside && onDropOutside) {
@@ -230,6 +266,18 @@ export default function BoardCard({
     }
     if (drag.moved) onMove(Math.round(pos.left), Math.round(pos.top));
     else onOpen();
+  }
+
+  /** Windows took the pointer away mid drag: the card goes back where it was picked up. */
+  function onPointerCancel() {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setHeld(false);
+    onHold?.(null);
+    if (!drag?.moved) return;
+    if (drag.outside) onDragOutside?.(drag.grab, false);
+    setLeaving(false);
+    setPos({ left: drag.originLeft, top: drag.originTop });
   }
 
   function onResizeDown(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -371,13 +419,14 @@ export default function BoardCard({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onPointerEnter={() => setHot(true)}
       onPointerLeave={() => setHot(false)}
       onFocus={() => setHot(true)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHot(false);
       }}
-      className="pointer-events-auto cursor-grab touch-none active:cursor-grabbing"
+      className="pointer-events-auto cursor-grab touch-none select-none active:cursor-grabbing"
     >
       <article
         aria-label={label}

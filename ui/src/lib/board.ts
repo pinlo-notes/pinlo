@@ -84,23 +84,97 @@ export function contentRect(screen: { width: number; height: number }, cards: Bo
  * reaches the middle of the screen, never past it, so a pan can't lose the
  * cards in empty glass (and leaves half a screen to drop a card into).
  */
-export function clampView(view: BoardView, content: BoardRect, screen: { width: number; height: number }): BoardView {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom));
-  const clampAxis = (offset: number, low: number, high: number, size: number) =>
-    Math.min(size / 2 - low * zoom, Math.max(size / 2 - high * zoom, offset));
-  return {
-    zoom,
-    x: clampAxis(view.x, content.left, content.right, screen.width),
-    y: clampAxis(view.y, content.top, content.bottom, screen.height),
+export function clampView(
+  view: BoardView,
+  content: BoardRect,
+  screen: { width: number; height: number },
+  least: number = MIN_ZOOM,
+): BoardView {
+  const zoom = Math.min(MAX_ZOOM, Math.max(least, view.zoom));
+  const reach = panReach(zoom, content, screen);
+  const clampAxis = (offset: number, [low, high]: readonly [number, number]) => Math.min(high, Math.max(low, offset));
+  return { zoom, x: clampAxis(view.x, reach.x), y: clampAxis(view.y, reach.y) };
+}
+
+/** How far a pan goes each way at this zoom: see `clampView`. */
+function panReach(zoom: number, content: BoardRect, screen: { width: number; height: number }) {
+  const axis = (low: number, high: number, size: number) => [size / 2 - high * zoom, size / 2 - low * zoom] as const;
+  return { x: axis(content.left, content.right, screen.width), y: axis(content.top, content.bottom, screen.height) };
+}
+
+/** A trackpad's pan slows over this many px before the end, so it settles there: no wall, and no bounce back. */
+export const SOFT_EDGE = 160;
+
+/** A trackpad's pan by (`dx`, `dy`) screen px, easing to a stop at the ends. */
+export function softPan(
+  view: BoardView,
+  dx: number,
+  dy: number,
+  content: BoardRect,
+  screen: { width: number; height: number },
+): BoardView {
+  const reach = panReach(view.zoom, content, screen);
+  const ease = (offset: number, by: number, [low, high]: readonly [number, number]) => {
+    const room = Math.max(0, by > 0 ? high - offset : offset - low);
+    const free = Math.max(0, room - SOFT_EDGE);
+    const far = Math.abs(by);
+    if (far <= free) return offset + by;
+    // Past the free part, each px moves the board by the share of the edge left.
+    const edge = Math.min(room, SOFT_EDGE);
+    return offset + Math.sign(by) * (free + edge * (1 - Math.exp(-(far - free) / SOFT_EDGE)));
   };
+  return { zoom: view.zoom, x: ease(view.x, dx, reach.x), y: ease(view.y, dy, reach.y) };
 }
 
 /** Zooms to `zoom` (within the limits) keeping the board point under (`px`, `py`) where it is. */
-export function zoomAt(view: BoardView, zoom: number, px: number, py: number): BoardView {
-  const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+export function zoomAt(view: BoardView, zoom: number, px: number, py: number, least: number = MIN_ZOOM): BoardView {
+  const next = Math.min(MAX_ZOOM, Math.max(least, zoom));
   const bx = (px - view.x) / view.zoom;
   const by = (py - view.y) / view.zoom;
   return { zoom: next, x: px - bx * next, y: py - by * next };
+}
+
+/**
+ * How much a Ctrl+wheel event zooms. A trackpad's pinch arrives as one,
+ * with a delta of 100 × ln(the fingers' scale), so undoing that keeps the
+ * board under the fingers: twice as far apart is twice the size. A real
+ * wheel with Ctrl held takes smaller steps.
+ */
+export function wheelZoom(deltaY: number, pinch: boolean): number {
+  return Math.exp(-deltaY * (pinch ? 0.01 : 0.002));
+}
+
+/** Where − and + stop. */
+const ZOOM_STOPS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5] as const;
+
+/** The next stop from `zoom`; `least` is the board's own furthest out. */
+export function zoomStop(zoom: number, direction: 1 | -1, least: number = MIN_ZOOM): number {
+  // A hair's difference (a pinch to 99.8 %) is not a step.
+  const slack = 0.005;
+  if (direction > 0) return ZOOM_STOPS.find((stop) => stop > zoom + slack) ?? MAX_ZOOM;
+  return [...ZOOM_STOPS].reverse().find((stop) => stop < zoom - slack) ?? least;
+}
+
+/** A view part-way (`t`, 0–1) between two: a zoom keeps one point still all the way. */
+export function betweenViews(from: BoardView, to: BoardView, t: number): BoardView {
+  if (t >= 1) return to;
+  const zoom = from.zoom * (to.zoom / from.zoom) ** t;
+  const along = Math.abs(to.zoom - from.zoom) < 1e-6 ? t : (zoom - from.zoom) / (to.zoom - from.zoom);
+  return { zoom, x: from.x + (to.x - from.x) * along, y: from.y + (to.y - from.y) * along };
+}
+
+/** How near the screen's edge a held card moves the board, px, and the quickest it goes, px a second. */
+const EDGE_ZONE = 56;
+const EDGE_SPEED = 900;
+
+/** The pan, px a second, for a card held with the pointer here: quicker nearer the edge, none away from it. */
+export function edgePan(px: number, py: number, screen: { width: number; height: number }): { x: number; y: number } {
+  const axis = (at: number, size: number) => {
+    const before = Math.min(1, Math.max(0, (EDGE_ZONE - at) / EDGE_ZONE));
+    const after = Math.min(1, Math.max(0, (at - (size - 1 - EDGE_ZONE)) / EDGE_ZONE));
+    return (before * before - after * after) * EDGE_SPEED;
+  };
+  return { x: axis(px, screen.width), y: axis(py, screen.height) };
 }
 
 /** What the screen shows of the board, in board px: where a drag may take a card. */
@@ -134,6 +208,31 @@ export function fitView(
     ),
   );
   return zoomAt(HOME_VIEW, zoom, rect.left, rect.top);
+}
+
+/** Room around the cards in Fit: under the bar, and over the zoom bar. */
+const FIT_ROOM = { top: 96, side: 40, bottom: 88 } as const;
+
+/** Fit: every card on the screen, in the middle of what the bars leave. Never larger than 100 %. */
+export function fitAll(cards: BoardRect[], screen: { width: number; height: number }): BoardView {
+  if (cards.length === 0) return HOME_VIEW;
+  const left = Math.min(...cards.map((card) => card.left));
+  const top = Math.min(...cards.map((card) => card.top));
+  const right = Math.max(...cards.map((card) => card.right));
+  const bottom = Math.max(...cards.map((card) => card.bottom));
+  const width = screen.width - 2 * FIT_ROOM.side;
+  const height = screen.height - FIT_ROOM.top - FIT_ROOM.bottom;
+  const zoom = Math.max(0.05, Math.min(1, width / Math.max(1, right - left), height / Math.max(1, bottom - top)));
+  return {
+    zoom,
+    x: FIT_ROOM.side + (width - (right - left) * zoom) / 2 - left * zoom,
+    y: FIT_ROOM.top + (height - (bottom - top) * zoom) / 2 - top * zoom,
+  };
+}
+
+/** The furthest out this board goes: 50 %, or as far as Fit needs to show every card. */
+export function leastZoom(cards: BoardRect[], screen: { width: number; height: number }): number {
+  return Math.min(MIN_ZOOM, fitAll(cards, screen).zoom);
 }
 
 // -- the view a board opens at -----------------
